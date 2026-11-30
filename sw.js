@@ -1,4 +1,4 @@
-const CACHE_NAME = 'isuzu-facescan-v1';
+const CACHE_NAME = 'isuzu-facescan-v7';
 const STATIC_ASSETS = [
   'index.html',
   'scan.html',
@@ -35,12 +35,33 @@ self.addEventListener('activate', event => {
   );
 });
 
-// Fetch: Network First for API and dynamic pages, fallback to cache
+// Fetch: Cache-First for AI Models, Network-First for app pages, bypass GAS API
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
 
-  // Bypass Google Apps Script API calls and Face-API external models
-  if (url.origin.includes('script.google.com') || url.origin.includes('github.io')) {
+  // Bypass Google Apps Script API calls
+  if (url.origin.includes('script.google.com')) {
+    return;
+  }
+
+  // Cache-First for Face-API library (cdn.jsdelivr.net) & AI models (github.io)
+  if (url.origin.includes('github.io') || url.origin.includes('cdn.jsdelivr.net')) {
+    event.respondWith(
+      caches.match(event.request).then(cachedResponse => {
+        if (cachedResponse) {
+          return cachedResponse;
+        }
+        return fetch(event.request).then(response => {
+          if (event.request.method === 'GET' && response.status === 200) {
+            const respClone = response.clone();
+            caches.open(CACHE_NAME).then(cache => {
+              cache.put(event.request, respClone);
+            });
+          }
+          return response;
+        });
+      })
+    );
     return;
   }
 
@@ -57,8 +78,8 @@ self.addEventListener('fetch', event => {
         return response;
       })
       .catch(() => {
-        // Fallback to cache when offline
-        return caches.match(event.request);
+        // Fallback to cache when offline (ignoreSearch รองรับ scan.html?mode=in / ?mode=out)
+        return caches.match(event.request, { ignoreSearch: true });
       })
   );
 });

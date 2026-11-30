@@ -225,6 +225,10 @@
       animation-delay: 0.3s;
     }
 
+    .btn-menu:nth-child(4) {
+      animation-delay: 0.4s;
+    }
+
     .btn-menu:hover {
       transform: translateY(-3px);
     }
@@ -244,6 +248,27 @@
     .btn-scan .card-icon {
       background: linear-gradient(135deg, #e60012, #99000a);
       box-shadow: 0 4px 18px rgba(230, 0, 18, 0.55);
+    }
+
+    /* Scan Out Button (Clock-Out Card) */
+    .btn-scan-out {
+      background: linear-gradient(135deg, rgba(245, 158, 11, 0.22) 0%, rgba(35, 22, 12, 0.85) 100%);
+      border: 1.5px solid rgba(245, 158, 11, 0.5);
+      box-shadow: 0 8px 25px rgba(245, 158, 11, 0.18);
+    }
+
+    .btn-scan-out:hover {
+      border-color: #fbbf24;
+      box-shadow: 0 12px 35px rgba(245, 158, 11, 0.4);
+    }
+
+    .btn-scan-out .card-icon {
+      background: linear-gradient(135deg, #f59e0b, #d97706);
+      box-shadow: 0 4px 18px rgba(245, 158, 11, 0.5);
+    }
+
+    .btn-scan-out .card-arrow {
+      color: #fbbf24;
     }
 
     /* Register Button */
@@ -490,6 +515,45 @@
       margin-top: 10px;
       text-align: left;
       line-height: 1.4;
+    }
+
+    .btn-confirm-save {
+      width: 100%;
+      padding: 13px 16px;
+      border: none;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #e60012, #a8000d);
+      color: #ffffff;
+      font-family: 'Sarabun', sans-serif;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 4px 18px rgba(230, 0, 18, 0.4);
+      transition: all 0.25s ease;
+    }
+
+    .btn-confirm-save:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 6px 24px rgba(230, 0, 18, 0.6);
+    }
+
+    .btn-cancel-modal {
+      width: 100%;
+      padding: 12px 16px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      color: #cbd5e1;
+      font-family: 'Sarabun', sans-serif;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.25s ease;
+    }
+
+    .btn-cancel-modal:hover {
+      background: rgba(255, 255, 255, 0.14);
+      color: #ffffff;
     }
 
     /* Animations */
@@ -743,7 +807,7 @@
       </div>
       <img src="img/biturbo-logo.png" alt="ISUZU BiTurbo" class="biturbo-badge" onerror="this.style.display='none'">
       <div class="tsh-tag">ISUZU TSH • อีซูซุตั้งเซียฮวด</div>
-      <h1>ระบบบันทึกเวลาเข้างาน</h1>
+      <h1>ระบบบันทึกเวลาเข้า-ออกงาน</h1>
       <p class="subtitle"></p>
     </div>
 
@@ -753,7 +817,7 @@
 
     <div class="menu-cards">
       <!-- 1. สแกนเข้างาน (ปุ่มหลัก) -->
-      <a href="scan.html" class="btn-menu btn-scan">
+      <a href="scan.html?mode=in" class="btn-menu btn-scan">
         <div class="card-icon">📷</div>
         <div class="card-text">
           <div class="card-title">สแกนเข้างาน <span
@@ -764,7 +828,17 @@
         <span class="card-arrow">›</span>
       </a>
 
-      <!-- 2. ลงทะเบียนพนักงาน -->
+      <!-- 2. สแกนออกงาน -->
+      <a href="scan.html?mode=out" class="btn-menu btn-scan-out">
+        <div class="card-icon">🚪</div>
+        <div class="card-text">
+          <div class="card-title">สแกนออกงาน</div>
+          <div class="card-desc">ลงเวลาเลิกงานด้วยใบหน้า</div>
+        </div>
+        <span class="card-arrow">›</span>
+      </a>
+
+      <!-- 3. ลงทะเบียนพนักงาน -->
       <a href="register.html" class="btn-menu btn-register">
         <div class="card-icon">👤</div>
         <div class="card-text">
@@ -774,7 +848,7 @@
         <span class="card-arrow">›</span>
       </a>
 
-      <!-- 3. ตั้งค่าระบบ (ล็อกรหัสผ่าน Admin) -->
+      <!-- 4. ตั้งค่าระบบ (ล็อกรหัสผ่าน Admin) -->
       <a href="javascript:void(0)" onclick="openPasswordModal()" class="btn-menu btn-config">
         <div class="card-icon">⚙️</div>
         <div class="card-text">
@@ -941,6 +1015,7 @@
       if (entered === CORRECT_PASSWORD) {
         pwdError.style.display = 'none';
         sessionStorage.setItem('isAdminAuth', 'true');
+        sessionStorage.setItem('adminPwd', entered);
         closePasswordModal();
         window.location.href = 'config.html';
       } else {
@@ -977,7 +1052,7 @@
     if (isStandalone) {
       const btn = document.getElementById('btnInstallApp');
       if (btn) {
-        btn.innerHTML = '<span class="install-icon">✅</span><div class="install-text"><div class="install-title">เปิดผ่านแอปบนหน้าจอมือถือ</div><div class="install-desc">พร้อมใช้งานแบบเต็มจอเรียบร้อยแล้ว</div></div>';
+        btn.style.display = 'none';
       }
     }
 

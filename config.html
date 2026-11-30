@@ -535,19 +535,31 @@
     const lat    = document.getElementById('lat').value;
     const lng    = document.getElementById('lng').value;
     const radius = document.getElementById('radius').value;
+    const btnSave = document.querySelector('.btn-save');
 
     if (!apiUrl) return showMsg('❌ กรุณากรอก API URL', 'error');
     if (lat === '' || lng === '' || radius === '') return showMsg('❌ กรุณากรอกข้อมูล GPS ให้ครบ', 'error');
+    if (parseFloat(radius) < 0) return showMsg('❌ รัศมีต้องไม่ติดลบ (ใส่ 0 หากไม่จำกัดพื้นที่)', 'error');
 
     // บันทึก API URL ลง localStorage
     localStorage.setItem('gasApiUrl', apiUrl);
+    if (btnSave) btnSave.disabled = true;
     showMsg('⏳ กำลังบันทึก...', '');
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
     try {
       const res = await fetch(apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'saveConfig', lat, lng, radius })
+        body: JSON.stringify({
+          action: 'saveConfig',
+          lat,
+          lng,
+          radius,
+          password: sessionStorage.getItem('adminPwd') || ''
+        }),
+        signal: controller.signal
       });
       const data = await res.json();
       if (data && data.success) {
@@ -556,7 +568,11 @@
         throw new Error((data && data.error) || 'บันทึกไม่สำเร็จ');
       }
     } catch (e) {
-      showMsg('❌ เชื่อมต่อ API ไม่ได้: ' + e.message, 'error');
+      const errMsg = e.name === 'AbortError' ? 'การเชื่อมต่อใช้เวลานานเกินไป กรุณาลองใหม่' : e.message;
+      showMsg('❌ เชื่อมต่อ API ไม่ได้: ' + errMsg, 'error');
+    } finally {
+      clearTimeout(timer);
+      if (btnSave) btnSave.disabled = false;
     }
   }
 

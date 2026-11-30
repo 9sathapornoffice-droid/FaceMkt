@@ -66,9 +66,9 @@ function doPost(e) {
     if (action === 'registerUser') {
       result = registerUser(data.name, data.faceDescriptor);
     } else if (action === 'logAttendance') {
-      result = logAttendance(data.name, data.lat, data.lng);
+      result = logAttendance(data.name, data.lat, data.lng, data.type);
     } else if (action === 'saveConfig') {
-      result = saveConfig(data.lat, data.lng, data.radius);
+      result = saveConfig(data.lat, data.lng, data.radius, data.password);
     } else {
       result = { success: false, error: 'Unknown action: ' + action };
     }
@@ -93,6 +93,9 @@ function registerUser(name, faceDescriptor) {
   if (!name) {
     return { success: false, error: 'ชื่อพนักงานต้องไม่เป็นค่าว่าง' };
   }
+  if (/^[=+\-@]/.test(name)) {
+    return { success: false, error: 'ชื่อพนักงานห้ามขึ้นต้นด้วยอักขระพิเศษ (=, +, -, @)' };
+  }
 
   if (!Array.isArray(faceDescriptor) || faceDescriptor.length !== 128) {
     return { success: false, error: 'ข้อมูลโครงสร้างใบหน้าไม่สมบูรณ์ (ต้องมี 128 ค่า)' };
@@ -100,7 +103,10 @@ function registerUser(name, faceDescriptor) {
 
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName('Users');
-  if (!sheet) sheet = ss.insertSheet('Users');
+  if (!sheet) {
+    sheet = ss.insertSheet('Users');
+    sheet.appendRow(['Name', 'Descriptor', 'CreatedAt']);
+  }
 
   const data = sheet.getDataRange().getValues();
   let count = 0;
@@ -128,11 +134,14 @@ function getKnownFaces() {
 
   let users = [];
   for (let i = 1; i < data.length; i++) {
-    const name = data[i][0];
+    const name = String(data[i][0] || '').trim();
     const jsonStr = data[i][1];
     if (name && jsonStr) {
       try {
-        users.push({ label: name, descriptor: JSON.parse(jsonStr) });
+        const parsed = JSON.parse(jsonStr);
+        if (Array.isArray(parsed) && parsed.length === 128) {
+          users.push({ label: name, descriptor: parsed });
+        }
       } catch (e) {}
     }
   }
@@ -140,41 +149,144 @@ function getKnownFaces() {
 }
 
 // --- ส่วนบันทึกเวลา (Attendance) ---
-function logAttendance(name, lat, lng) {
+const SAME_ACTION_COOLDOWN_MIN  = 5;  // ห้ามสแกนประเภทเดิมซ้ำ (เข้า→เข้า / ออก→ออก) ภายในกี่นาที
+const CROSS_ACTION_COOLDOWN_MIN = 30; // ห้ามสแกนเข้า-ออกใกล้กัน (เข้า→ออก / ออก→เข้า) ภายในกี่นาที
+
+function findLatestLogToday_(sheet, cleanName, dateStr, now, tz) {
+  if (!sheet) return null;
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) return null;
+
+  const checkCount = Math.min(lastRow - 1, 300);
+  const startRow = lastRow - checkCount + 1;
+  const recentRows = sheet.getRange(startRow, 1, checkCount, 3).getValues();
+
+  for (let i = recentRows.length - 1; i >= 0; i--) {
+    const rowName = String(recentRows[i][0]).trim().toLowerCase();
+    if (rowName !== cleanName) continue;
+
+    const rawDate = recentRows[i][2];
+    const rowDateStr = (rawDate instanceof Date)
+      ? Utilities.formatDate(rawDate, tz, 'd/M/yyyy')
+      : String(rawDate).trim();
+
+    if (rowDateStr !== dateStr) break;
+
+    const rawTime = recentRows[i][1];
+    const rowTimeStr = (rawTime instanceof Date)
+      ? Utilities.formatDate(rawTime, tz, 'HH:mm:ss')
+      : String(rawTime).trim();
+
+    const parts = rowTimeStr.split(':');
+    if (parts.length >= 2) {
+      const hh = parseInt(parts[0], 10) || 0;
+      const mm = parseInt(parts[1], 10) || 0;
+      const ssSec = parseInt(parts[2], 10) || 0;
+      const prevDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, ssSec);
+      const diffMinutes = (now.getTime() - prevDate.getTime()) / 60000;
+      const timeText = String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0');
+      return { diffMinutes, timeText };
+    }
+    break;
+  }
+  return null;
+}
+
+function haversineKm_(lat1, lon1, lat2, lon2) {
+  const R = 6371;
+  const toRad = d => d * Math.PI / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+            Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function logAttendance(name, lat, lng, type) {
   if (!name) {
     return { success: false, error: 'Missing required fields' };
   }
 
+  // ตรวจสอบพิกัด GPS ฝั่ง Server ป้องกันการเลี่ยงตรวจสอบจากหน้าเว็บ
+  const config = getConfig();
+  if (config.lat && config.lng && config.radius > 0) {
+    const pLat = parseFloat(lat);
+    const pLng = parseFloat(lng);
+    if (isNaN(pLat) || isNaN(pLng)) {
+      return { success: false, error: 'ไม่พบพิกัด GPS กรุณาเปิดตำแหน่งแล้วลองใหม่' };
+    }
+    const distKm = haversineKm_(pLat, pLng, config.lat, config.lng);
+    if (distKm > config.radius) {
+      return { success: false, error: 'อยู่นอกพื้นที่ที่กำหนด ไม่อนุญาตให้บันทึกเวลา' };
+    }
+  }
+
+  const isOut = type === 'out';
+  const sheetName = isOut ? 'Attendance_Out' : 'Attendance';
+  const otherSheetName = isOut ? 'Attendance' : 'Attendance_Out';
+  const currentLabel = isOut ? 'ออกงาน' : 'เข้างาน';
+  const otherLabel = isOut ? 'เข้างาน' : 'ออกงาน';
+  const successMessage = isOut ? 'บันทึกเวลาออกงานสำเร็จ' : 'บันทึกเวลาเข้างานสำเร็จ';
+
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sheet = ss.getSheetByName('Attendance');
+  var sheet = ss.getSheetByName(sheetName);
   if (!sheet) {
-    sheet = ss.insertSheet('Attendance');
+    sheet = ss.insertSheet(sheetName);
     sheet.appendRow(['Name', 'Time', 'Date', 'Latitude', 'Longitude', 'Google Map Link']);
   }
 
   const now = new Date();
+  const tz = Session.getScriptTimeZone();
   const mapLink = (lat && lng) ? `https://www.google.com/maps?q=${lat},${lng}` : '';
-  const dateStr = Utilities.formatDate(now, Session.getScriptTimeZone(), 'd/M/yyyy');
-  const timeStr = Utilities.formatDate(now, Session.getScriptTimeZone(), 'HH:mm:ss');
+  const dateStr = Utilities.formatDate(now, tz, 'd/M/yyyy');
+  const timeStr = Utilities.formatDate(now, tz, 'HH:mm:ss');
+  const cleanName = String(name).trim().toLowerCase();
+
+  // 1. ป้องกันการสแกนประเภทเดิมซ้ำ (เข้า→เข้า หรือ ออก→ออก)
+  const latestSame = findLatestLogToday_(sheet, cleanName, dateStr, now, tz);
+  if (latestSame && latestSame.diffMinutes >= 0 && latestSame.diffMinutes < SAME_ACTION_COOLDOWN_MIN) {
+    return {
+      success: false,
+      error: `คุณได้สแกน${currentLabel}ไปแล้วเมื่อ ${latestSame.timeText} น. (กรุณารอ ${SAME_ACTION_COOLDOWN_MIN} นาทีหากต้องการสแกนใหม่)`
+    };
+  }
+
+  // 2. ป้องกันการสแกนเข้าและออกในเวลาที่ใกล้กัน (เข้า→ออก หรือ ออก→เข้า)
+  const otherSheet = ss.getSheetByName(otherSheetName);
+  const latestOther = findLatestLogToday_(otherSheet, cleanName, dateStr, now, tz);
+  if (latestOther && latestOther.diffMinutes >= 0 && latestOther.diffMinutes < CROSS_ACTION_COOLDOWN_MIN) {
+    const remainMin = Math.ceil(CROSS_ACTION_COOLDOWN_MIN - latestOther.diffMinutes);
+    return {
+      success: false,
+      error: `คุณเพิ่งสแกน${otherLabel}ไปเมื่อ ${latestOther.timeText} น. ไม่สามารถสแกน${currentLabel}ในเวลาใกล้กันได้ (ต้องห่างอย่างน้อย ${CROSS_ACTION_COOLDOWN_MIN} นาที / รออีก ${remainMin} นาที)`
+    };
+  }
 
   sheet.appendRow([
-    name,
+    String(name).trim(),
     timeStr,
     "'" + dateStr,
     lat || '-',
     lng || '-',
     mapLink
   ]);
-  return { success: true, message: 'บันทึกเวลาสำเร็จ' };
+  return { success: true, message: successMessage };
 }
 
 // --- ส่วนจัดการ Config (GPS) ---
-function saveConfig(lat, lng, radius) {
+const ADMIN_PASSWORD = 'TSHMKT2535';
+
+function saveConfig(lat, lng, radius, password) {
+  if (password !== ADMIN_PASSWORD) {
+    return { success: false, error: 'ไม่มีสิทธิ์แก้ไขการตั้งค่า (รหัสผ่านผู้ดูแลระบบไม่ถูกต้อง)' };
+  }
+
   const parsedLat = parseFloat(lat);
   const parsedLng = parseFloat(lng);
   const parsedRadius = parseFloat(radius);
 
-  if (isNaN(parsedLat) || isNaN(parsedLng) || isNaN(parsedRadius)) {
+  if (isNaN(parsedLat) || isNaN(parsedLng) || isNaN(parsedRadius) || parsedRadius < 0) {
     return { success: false, error: 'Invalid coordinate or radius format' };
   }
 

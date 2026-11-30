@@ -179,13 +179,37 @@
       padding: 16px 44px; font-size: 18px; font-weight: 700;
       cursor: pointer; font-family: 'Sarabun', sans-serif;
       box-shadow: 0 6px 25px rgba(230, 0, 18, 0.45);
-      margin: 20px auto 0;
+      margin: 10px auto 18px;
       transition: all 0.3s ease;
       animation: btnPulse 2s ease-in-out infinite;
     }
     #btnStart:hover {
       transform: translateY(-2px);
       box-shadow: 0 8px 35px rgba(230, 0, 18, 0.65);
+    }
+    #btnStart.mode-out {
+      background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+      box-shadow: 0 6px 25px rgba(245, 158, 11, 0.45);
+      animation: none;
+    }
+    #btnStart.mode-out:hover {
+      box-shadow: 0 8px 35px rgba(245, 158, 11, 0.65);
+    }
+    .btn-retry {
+      margin-top: 10px;
+      padding: 8px 18px;
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      border-radius: 20px;
+      color: #ffffff;
+      font-family: 'Sarabun', sans-serif;
+      font-size: 0.85em;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    .btn-retry:hover {
+      background: rgba(255, 255, 255, 0.2);
     }
 
     /* ===== Modal ===== */
@@ -254,6 +278,13 @@
       box-shadow: 0 8px 30px rgba(230,0,18,0.6);
       transform: translateY(-1px);
     }
+    .btn-confirm.mode-out {
+      background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+      box-shadow: 0 6px 20px rgba(245, 158, 11, 0.4);
+    }
+    .btn-confirm.mode-out:hover:not(:disabled) {
+      box-shadow: 0 8px 30px rgba(245, 158, 11, 0.6);
+    }
     .btn-confirm:disabled { background: rgba(255,255,255,0.08); color: #64748b; box-shadow: none; }
     .btn-cancel {
       background: rgba(255,255,255,0.05);
@@ -288,7 +319,8 @@
   </div>
 
   <div id="gps-alert-box" class="gps-alert">
-    ⚠️ คุณอยู่นอกพื้นที่ที่กำหนด!<br>กรุณาเข้าใกล้จุดเช็คอินแล้วรีเฟรชหน้าจอ
+    ⚠️ คุณอยู่นอกพื้นที่ที่กำหนด!<br>กรุณาเข้าใกล้จุดเช็คอินแล้วกดตรวจสอบใหม่<br>
+    <button type="button" class="btn-retry" onclick="retryInit()">🔄 ตรวจสอบพิกัดใหม่</button>
   </div>
 
   <button id="btnStart" onclick="startCamera()">📷 แตะเพื่อเริ่มสแกน</button>
@@ -322,7 +354,8 @@
     <div id="modalTime" class="time-badge">00:00</div>
     <div id="modalScore" class="score-text"></div>
     <button class="btn btn-confirm" id="btnConfirm" onclick="confirmAttendance()">✅ ยืนยันเข้างาน</button>
-    <button class="btn btn-cancel" onclick="cancelAttendance()">ไม่ใช่ฉัน</button>
+    <button class="btn btn-cancel" onclick="cancelAttendance()">ไม่ใช่ฉัน (สแกนใหม่)</button>
+    <a href="index.html" style="display:inline-block;margin-top:10px;font-size:13px;color:#64748b;text-decoration:none;">← กลับเมนูหลัก</a>
   </div>
 </div>
 
@@ -336,7 +369,25 @@
   const gpsAlertBox    = document.getElementById('gps-alert-box');
   const btnStart       = document.getElementById('btnStart');
 
-  const MATCH_THRESHOLD = 0.39;
+  const urlParams      = new URLSearchParams(window.location.search);
+  const scanMode       = urlParams.get('mode') === 'out' ? 'out' : 'in';
+  const isOutMode      = scanMode === 'out';
+
+  if (isOutMode) {
+    document.title = 'สแกนออกงาน';
+    const pageHeading = document.querySelector('.header-branding h2');
+    if (pageHeading) pageHeading.innerText = 'สแกนออกงาน';
+    const btnConfirmEl = document.getElementById('btnConfirm');
+    if (btnConfirmEl) {
+      btnConfirmEl.innerText = '✅ ยืนยันออกงาน';
+      btnConfirmEl.classList.add('mode-out');
+    }
+    if (btnStart) {
+      btnStart.classList.add('mode-out');
+    }
+  }
+
+  const MATCH_THRESHOLD = 0.43;
   const AMBIGUOUS_MARGIN = 0.035;
 
   let groupedFaces           = [];
@@ -356,6 +407,21 @@
     return /Line|FBAN|FBAV|Instagram|Twitter/i.test(ua);
   }
 
+  async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } catch (err) {
+      if (err.name === 'AbortError') {
+        throw new Error('การเชื่อมต่อใช้เวลานานเกินไป กรุณาลองใหม่อีกครั้ง');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   // ===== Init =====
   if (!API_URL) {
     showError('ยังไม่ได้ตั้งค่า API URL — <a href="index.html" style="color:#fbbf24">กลับหน้าหลักเพื่อตั้งค่าระบบ</a>');
@@ -365,8 +431,27 @@
 
   async function init() {
     try {
-      mainStatus.innerText = '1/4 ตรวจสอบ GPS...';
-      await checkGPS();
+      mainStatus.innerText = '⏳ กำลังเตรียมระบบและตรวจสอบ GPS...';
+      mainStatus.style.color = '#94a3b8';
+
+      const [gpsResult] = await Promise.all([
+        checkGPS(),
+        initFaceSystem(),
+        loadFaceDatabase()
+      ]);
+
+      if (!gpsResult.inRange) {
+        gpsAlertBox.style.display = 'block';
+        mainStatus.innerText = '⛔ ไม่อนุญาตให้สแกน (อยู่นอกพื้นที่)';
+        mainStatus.style.color = '#f87171';
+        overlayStatus.innerText = 'Out of Range';
+        btnStart.style.display = 'none';
+        return;
+      }
+
+      mainStatus.innerText   = '✅ ระบบพร้อมใช้งาน';
+      mainStatus.style.color = '#34d399';
+      btnStart.style.display = 'inline-block';
     } catch (e) {
       showError(e.message);
     }
@@ -385,12 +470,11 @@
           currentLng = pos.coords.longitude;
 
           try {
-            const config = await fetch(API_URL + '?action=getConfig').then(r => r.json());
+            const config = await fetchWithTimeout(API_URL + '?action=getConfig').then(r => r.json());
 
             if (!config.lat || !config.lng || config.radius == 0) {
               gpsStatus.innerHTML = '<span style="color:#34d399">📍 GPS: ไม่จำกัดพื้นที่</span>';
-              resolve();
-              initFaceSystem();
+              resolve({ inRange: true });
               return;
             }
 
@@ -402,13 +486,13 @@
 
             if (dist <= config.radius) {
               gpsStatus.innerHTML = `<span style="color:#34d399">📍 GPS: OK (ห่างจุดเช็คอิน ${distText})</span>`;
-              resolve();
-              initFaceSystem();
+              resolve({ inRange: true });
             } else {
               gpsStatus.innerHTML = `<span style="color:#f87171">📍 GPS: ห่างเกินไป (${distText} / กำหนด ${allowedText})</span>`;
               gpsAlertBox.style.display = 'block';
               mainStatus.innerText = '⛔ ไม่อนุญาตให้สแกน (อยู่นอกพื้นที่)';
               overlayStatus.innerText = 'Out of Range';
+              resolve({ inRange: false });
             }
           } catch (e) {
             reject(new Error('เชื่อมต่อ API ไม่ได้: ' + e.message));
@@ -426,31 +510,30 @@
 
   // ===== Load AI =====
   async function initFaceSystem() {
-    mainStatus.innerText = '2/4 โหลด AI Model...';
     const MODEL_URL = 'https://justadudewhohacks.github.io/face-api.js/models';
     try {
       await Promise.all([
-        faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
+        faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
         faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
         faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
       ]);
-      loadFaceDatabase();
     } catch (e) {
-      showError('โหลด AI Model ล้มเหลว: ' + e.message);
+      throw new Error('โหลด AI Model ล้มเหลว: ' + e.message);
     }
   }
 
   // ===== Load DB =====
   async function loadFaceDatabase() {
-    mainStatus.innerText = '3/4 โหลดฐานข้อมูลพนักงาน...';
     try {
-      const data = await fetch(API_URL + '?action=getKnownFaces').then(r => r.json());
-      if (!data || data.length === 0) return showError('ไม่พบข้อมูลพนักงาน กรุณาลงทะเบียนก่อน');
+      const data = await fetchWithTimeout(API_URL + '?action=getKnownFaces').then(r => r.json());
+      if (!data || data.length === 0) {
+        throw new Error('ไม่พบข้อมูลพนักงาน กรุณาลงทะเบียนก่อน');
+      }
 
       const faceMap = new Map();
       data.forEach(u => {
         const name = (u.label || '').trim();
-        if (!name || !u.descriptor) return;
+        if (!name || !Array.isArray(u.descriptor) || u.descriptor.length !== 128) return;
         if (!faceMap.has(name)) {
           faceMap.set(name, []);
         }
@@ -462,13 +545,12 @@
         descriptors
       }));
 
-      if (groupedFaces.length === 0) return showError('ไม่พบข้อมูลพนักงาน กรุณาลงทะเบียนก่อน');
-
-      mainStatus.innerText    = '✅ ระบบพร้อมใช้งาน';
-      mainStatus.style.color  = '#34d399';
-      btnStart.style.display  = 'inline-block';
+      if (groupedFaces.length === 0) {
+        throw new Error('ไม่พบข้อมูลพนักงาน กรุณาลงทะเบียนก่อน');
+      }
     } catch (e) {
-      showError('โหลดฐานข้อมูลล้มเหลว: ' + e.message);
+      if (e.message === 'ไม่พบข้อมูลพนักงาน กรุณาลงทะเบียนก่อน') throw e;
+      throw new Error('โหลดฐานข้อมูลล้มเหลว: ' + e.message);
     }
   }
 
@@ -481,7 +563,7 @@
     }
 
     const constraintOptions = [
-      { video: { facingMode: { ideal: 'user' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+      { video: { facingMode: { ideal: 'user' }, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false },
       { video: { facingMode: 'user' }, audio: false },
       { video: { facingMode: { ideal: 'user' } }, audio: false },
       { video: true, audio: false }
@@ -565,13 +647,13 @@
     if (!isScanning) return;
 
     if (video.paused || video.ended || video.readyState < 2) {
-      scanTimeout = setTimeout(scanTick, 350);
+      scanTimeout = setTimeout(scanTick, 200);
       return;
     }
 
     try {
       const detection = await faceapi
-        .detectSingleFace(video)
+        .detectSingleFace(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 }))
         .withFaceLandmarks()
         .withFaceDescriptor();
 
@@ -623,7 +705,7 @@
     }
 
     if (isScanning) {
-      scanTimeout = setTimeout(scanTick, 350);
+      scanTimeout = setTimeout(scanTick, 200);
     }
   }
 
@@ -687,10 +769,17 @@
 
     const now = new Date();
     const timeStr = now.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
-    document.getElementById('modalTime').innerText  = 'เวลาเข้างาน: ' + timeStr + ' น.';
+    const timeLabel = isOutMode ? 'เวลาออกงาน: ' : 'เวลาเข้างาน: ';
+    document.getElementById('modalTime').innerText  = timeLabel + timeStr + ' น.';
 
     const pct = ((1 - match.score) * 100).toFixed(1);
     document.getElementById('modalScore').innerText = 'ความเหมือน: ' + pct + '%';
+
+    const btnConfirmEl = document.getElementById('btnConfirm');
+    if (btnConfirmEl) {
+      btnConfirmEl.disabled = false;
+      btnConfirmEl.innerText = isOutMode ? '✅ ยืนยันออกงาน' : '✅ ยืนยันเข้างาน';
+    }
 
     confirmModal.style.display = 'flex';
     mainStatus.innerText = 'กรุณายืนยัน...';
@@ -702,11 +791,11 @@
     btn.innerText  = 'กำลังบันทึก...';
 
     try {
-      const res = await fetch(API_URL, {
+      const res = await fetchWithTimeout(API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'logAttendance', name: currentMatch, lat: currentLat, lng: currentLng })
-      });
+        body: JSON.stringify({ action: 'logAttendance', name: currentMatch, lat: currentLat, lng: currentLng, type: scanMode })
+      }, 20000);
       const data = await res.json();
       if (!data || !data.success) {
         throw new Error((data && data.error) || 'ไม่สามารถบันทึกเวลาได้');
@@ -718,7 +807,7 @@
     } catch (e) {
       alert('❌ บันทึกล้มเหลว: ' + e.message);
       btn.disabled  = false;
-      btn.innerText = '✅ ยืนยันเข้างาน';
+      btn.innerText = isOutMode ? '✅ ยืนยันออกงาน' : '✅ ยืนยันเข้างาน';
     }
   }
 
@@ -737,6 +826,17 @@
 
   window.addEventListener('beforeunload', stopCamera);
   window.addEventListener('pagehide', stopCamera);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && video && video.srcObject) {
+      stopCamera();
+      confirmModal.style.display = 'none';
+      mainStatus.innerText = '✅ ระบบพร้อมใช้งาน';
+      mainStatus.style.color = '#34d399';
+      overlayStatus.innerText = 'กล้องถูกพักชั่วคราว';
+      overlayStatus.style.background = 'rgba(11, 12, 16, 0.85)';
+      btnStart.style.display = 'inline-block';
+    }
+  });
 
   function cancelAttendance() {
     confirmModal.style.display = 'none';
@@ -766,8 +866,16 @@
   }
 
   // ===== Helpers =====
+  function retryInit() {
+    gpsAlertBox.style.display = 'none';
+    btnStart.style.display = 'none';
+    gpsStatus.innerHTML = '';
+    overlayStatus.innerText = 'รอโหลด...';
+    init();
+  }
+
   function showError(msg) {
-    mainStatus.innerHTML = '<span style="color:#f87171">❌ ' + msg + '</span>';
+    mainStatus.innerHTML = '<div style="display:flex;flex-direction:column;align-items:center;gap:6px;"><span style="color:#f87171">❌ ' + msg + '</span><button type="button" class="btn-retry" onclick="retryInit()">🔄 ลองใหม่อีกครั้ง</button></div>';
   }
 
   function haversineKm(lat1, lon1, lat2, lon2) {
@@ -780,6 +888,12 @@
   }
 
   function deg2rad(deg) { return deg * Math.PI / 180; }
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    });
+  }
 </script>
 </body>
 </html>

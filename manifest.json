@@ -1,7 +1,7 @@
 {
   "name": "ISUZU TSH Face Scan",
   "short_name": "ISUZU Scan",
-  "description": "ระบบบันทึกเวลาเข้างานด้วยใบหน้าและ GPS — ISUZU TANG SIA HUAT NAKHON PATHOM",
+  "description": "ระบบบันทึกเวลาเข้า-ออกงานด้วยใบหน้าและ GPS — ISUZU TANG SIA HUAT NAKHON PATHOM",
   "start_url": "index.html",
   "display": "standalone",
   "background_color": "#0b0c10",

@@ -585,7 +585,7 @@
       บันทึกข้อมูลใบหน้าของ <strong id="modalEmployeeName"></strong> ครบทั้ง 3 มุมเรียบร้อยแล้ว คุณสามารถไปที่หน้าสแกนเพื่อลงเวลาเข้างานได้ทันที
     </p>
     <div class="modal-actions">
-      <a href="scan.html" class="modal-btn modal-btn-primary">
+      <a href="scan.html?mode=in" class="modal-btn modal-btn-primary">
         📷 ไปหน้าสแกนเข้างานเลย
       </a>
       <button type="button" class="modal-btn modal-btn-secondary" onclick="resetForNextPerson()">
@@ -624,6 +624,21 @@
   function isInAppBrowser() {
     const ua = navigator.userAgent || navigator.vendor || window.opera || '';
     return /Line|FBAN|FBAV|Instagram|Twitter/i.test(ua);
+  }
+
+  async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } catch (err) {
+      if (err.name === 'AbortError') {
+        throw new Error('การเชื่อมต่อใช้เวลานานเกินไป กรุณาลองใหม่อีกครั้ง');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   function isRegistrationInProgress() {
@@ -818,7 +833,7 @@
     }
 
     const constraintOptions = [
-      { video: { facingMode: { ideal: 'user' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+      { video: { facingMode: { ideal: 'user' }, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false },
       { video: { facingMode: 'user' }, audio: false },
       { video: { facingMode: { ideal: 'user' } }, audio: false },
       { video: true, audio: false }
@@ -872,12 +887,19 @@
     isCameraActive = false;
   }
 
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && video && video.srcObject) {
+      stopCamera();
+      statusDiv.innerHTML = '<span style="color:#fbbf24">⏸️ พักกล้องชั่วคราว</span><br><button onclick="startCamera()" style="margin-top:8px;padding:6px 14px;background:rgba(255,255,255,0.15);border:1px solid rgba(255,255,255,0.3);border-radius:12px;color:#fff;cursor:pointer;">📷 เปิดกล้องต่อ</button>';
+      if (saveCounter < 3 && !isSaving) updateSaveButton(getButtonLabel(saveCounter), true);
+    }
+  });
   async function initModels() {
     try {
       statusDiv.innerHTML = '<span class="spinner"></span> กำลังโหลด AI Model...';
       const MODEL_URL = 'https://justadudewhohacks.github.io/face-api.js/models';
       await Promise.all([
-        faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
+        faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
         faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
         faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
       ]);
@@ -894,19 +916,21 @@
       return;
     }
     try {
-      const res = await fetch(API_URL + '?action=getKnownFaces');
+      const res = await fetchWithTimeout(API_URL + '?action=getKnownFaces');
       const data = await res.json();
       if (Array.isArray(data)) {
-        existingUsers = data.map(u => ({
-          name: (u.label || '').trim(),
-          descriptor: new Float32Array(u.descriptor)
-        }));
+        existingUsers = data
+          .filter(u => u && u.label && Array.isArray(u.descriptor) && u.descriptor.length === 128)
+          .map(u => ({
+            name: String(u.label).trim(),
+            descriptor: new Float32Array(u.descriptor)
+          }));
       }
-    } catch (e) {
-      console.warn('โหลดข้อมูลใบหน้าเดิมไม่สำเร็จ:', e);
-    } finally {
       isUsersLoaded = true;
       checkReadiness();
+    } catch (e) {
+      isUsersLoaded = false;
+      statusDiv.innerHTML = '<span style="color:#f87171">❌ โหลดฐานข้อมูลใบหน้าไม่สำเร็จ: ' + e.message + '</span><br><button onclick="loadExistingUsers()" style="margin-top:8px;padding:6px 14px;background:rgba(255,255,255,0.15);border:1px solid rgba(255,255,255,0.3);border-radius:12px;color:#fff;cursor:pointer;">🔄 ลองโหลดอีกครั้ง</button>';
     }
   }
 
@@ -919,6 +943,9 @@
     startCamera();
     initModels();
     loadExistingUsers();
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    }
   });
 
   async function uploadAllCapturedFaces(name) {
@@ -931,11 +958,11 @@
       for (let i = uploadedCount; i < sessionDescriptors.length; i++) {
         updateSaveButton(`⏳ กำลังบันทึกลงระบบ (${i + 1}/3)...`, true);
         const descriptorArray = Array.from(sessionDescriptors[i]);
-        const res = await fetch(API_URL, {
+        const res = await fetchWithTimeout(API_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({ action: 'registerUser', name, faceDescriptor: descriptorArray })
-        });
+        }, 20000);
         const data = await res.json();
         if (!data || !data.success) {
           throw new Error((data && data.error) || 'บันทึกไม่สำเร็จ');
@@ -989,10 +1016,17 @@
 
     updateSaveButton('⏳ กำลังตรวจจับใบหน้า...', true);
 
-    const detection = await faceapi
-      .detectSingleFace(video)
-      .withFaceLandmarks()
-      .withFaceDescriptor();
+    let detection;
+    try {
+      detection = await faceapi
+        .detectSingleFace(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 }))
+        .withFaceLandmarks()
+        .withFaceDescriptor();
+    } catch (detErr) {
+      msgDiv.innerHTML = '<span class="msg-error">❌ ตรวจจับใบหน้าขัดข้อง: ' + detErr.message + '</span>';
+      updateSaveButton(getButtonLabel(saveCounter), false);
+      return;
+    }
 
     if (!detection) {
       alert('ไม่พบใบหน้า! กรุณามองกล้องให้ชัดเจน');
@@ -1018,8 +1052,15 @@
       return;
     }
 
-    // เช็คมุมซ้ำในตัวเองเทียบกับทุกมุมที่ถ่ายไปแล้ว (เฉพาะมุมที่ 2 และ 3)
+    // เช็คมุมซ้ำในตัวเองและเช็กว่าเป็นคนเดียวกับมุมแรก (เฉพาะมุมที่ 2 และ 3)
     if (saveCounter > 0 && sessionDescriptors.length > 0) {
+      const distFromFirst = faceapi.euclideanDistance(detection.descriptor, sessionDescriptors[0]);
+      if (distFromFirst > 0.55) {
+        alert('⚠️ ใบหน้าไม่ตรงกับมุมแรก! กรุณาให้พนักงานคนเดิมลงทะเบียนให้ครบทั้ง 3 มุม');
+        updateSaveButton(getButtonLabel(saveCounter), false);
+        return;
+      }
+
       const isTooSimilarToSelf = sessionDescriptors.some(
         prevDesc => faceapi.euclideanDistance(detection.descriptor, prevDesc) < 0.12
       );
