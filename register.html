@@ -91,36 +91,77 @@
       font-size: 0.85em; color: #94a3b8; line-height: 1.6;
     }
 
-    /* Step dots */
-    .step-dots {
-      display: flex; justify-content: center; gap: 10px;
-      margin: 14px 0 18px;
+    /* 3-Step Progress Stepper */
+    .stepper {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin: 14px 0 16px;
     }
-    .dot {
-      width: 12px; height: 12px; border-radius: 50%;
-      background: rgba(255,255,255,0.15);
+    .step-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+      padding: 8px 6px;
+      border-radius: 12px;
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.1);
+      transition: all 0.25s ease;
+    }
+    .step-circle {
+      width: 24px; height: 24px; border-radius: 50%;
+      background: rgba(255,255,255,0.1);
       border: 1.5px solid rgba(255,255,255,0.25);
-      transition: all 0.3s ease;
+      color: #94a3b8;
+      font-size: 12px; font-weight: 700;
+      display: flex; align-items: center; justify-content: center;
+      transition: all 0.25s ease;
     }
-    .dot.active {
+    .step-label {
+      font-size: 0.76em;
+      color: #94a3b8;
+      font-weight: 600;
+      text-align: center;
+    }
+    .step-item.current {
+      background: rgba(230, 0, 18, 0.14);
+      border-color: rgba(230, 0, 18, 0.65);
+    }
+    .step-item.current .step-circle {
       background: #e60012;
       border-color: #ff4d5a;
-      box-shadow: 0 0 12px rgba(230,0,18,0.8);
-      transform: scale(1.15);
+      color: #ffffff;
+      box-shadow: 0 0 12px rgba(230,0,18,0.75);
+      animation: pulseStep 1.6s infinite;
     }
-    .dot.completed {
-      background: #10b981 !important;
-      border-color: #34d399 !important;
-      box-shadow: 0 0 14px rgba(16, 185, 129, 0.9) !important;
-      transform: scale(1.2);
+    .step-item.current .step-label {
+      color: #ffffff;
+    }
+    .step-item.done {
+      background: rgba(16, 185, 129, 0.12);
+      border-color: rgba(16, 185, 129, 0.5);
+    }
+    .step-item.done .step-circle {
+      background: #10b981;
+      border-color: #34d399;
+      color: #ffffff;
+    }
+    .step-item.done .step-label {
+      color: #6ee7b7;
+    }
+    @keyframes pulseStep {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.1); }
     }
 
     /* Status */
     #status {
       font-size: 0.88em; color: #cbd5e1;
-      margin-bottom: 14px; min-height: 22px;
+      margin-bottom: 12px; min-height: 22px;
       display: flex; align-items: center; justify-content: center; gap: 8px;
       text-align: center;
+      flex-wrap: wrap;
     }
     .spinner {
       display: inline-block;
@@ -134,7 +175,7 @@
     /* Video */
     .video-wrapper {
       position: relative;
-      border-radius: 24px;
+      border-radius: 20px;
       overflow: hidden;
       border: 2px solid rgba(230,0,18,0.45);
       box-shadow: 0 0 30px rgba(230,0,18,0.2), inset 0 0 30px rgba(0,0,0,0.5);
@@ -142,11 +183,43 @@
       width: 100%;
       max-width: 480px;
       margin: 0 auto;
+      transition: border-color 0.25s ease;
+    }
+    .video-wrapper.flash-capture {
+      border-color: #34d399;
     }
     video {
       width: 100%; display: block;
       transform: scaleX(-1);
-      border-radius: 22px;
+      border-radius: 18px;
+    }
+    .camera-hud {
+      position: absolute;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(11, 12, 16, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      color: #ffffff;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 0.82em;
+      font-weight: 700;
+      white-space: nowrap;
+      pointer-events: none;
+      z-index: 2;
+    }
+    .camera-hud.warn-hud {
+      background: rgba(180, 83, 9, 0.9);
+      border-color: rgba(251, 191, 36, 0.6);
+      color: #fef3c7;
+    }
+    .camera-hud.done-hud {
+      background: rgba(6, 95, 70, 0.9);
+      border-color: rgba(52, 211, 153, 0.6);
+      color: #d1fae5;
     }
 
     /* Form Section */
@@ -226,6 +299,54 @@
     }
     .msg-success { color: #34d399; }
     .msg-error   { color: #f87171; }
+    .msg-progress {
+      display: block;
+      background: rgba(245, 158, 11, 0.14);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fde68a;
+      border-radius: 12px;
+      padding: 10px 12px;
+      line-height: 1.5;
+    }
+
+    #btnReset {
+      display: none;
+      width: 100%;
+      margin-top: 10px;
+      padding: 10px;
+      background: transparent;
+      border: 1px solid rgba(255,255,255,0.16);
+      border-radius: 12px;
+      color: #94a3b8;
+      font-size: 0.85em;
+      font-family: 'Sarabun', sans-serif;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    #btnReset:hover {
+      color: #ffffff;
+      border-color: rgba(255,255,255,0.3);
+      background: rgba(255,255,255,0.06);
+    }
+
+    .modal-icon-wrapper.warn {
+      background: linear-gradient(135deg, rgba(245, 158, 11, 0.18), rgba(217, 119, 6, 0.28));
+      border-color: #f59e0b;
+      box-shadow: 0 0 25px rgba(245, 158, 11, 0.4);
+    }
+    .modal-icon-wrapper.warn .modal-icon-svg {
+      color: #fbbf24;
+    }
+    .modal-btn-danger {
+      background: rgba(239, 68, 68, 0.14);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.35);
+    }
+    .modal-btn-danger:hover {
+      background: rgba(239, 68, 68, 0.25);
+      color: #ffffff;
+      border-color: rgba(239, 68, 68, 0.6);
+    }
 
     /* Animations */
     @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
@@ -372,25 +493,35 @@
 <body>
 <div class="container">
   <div class="page-header">
-    <a href="index.html" class="back-btn">← กลับ</a>
+    <a href="index.html" class="back-btn" id="backBtn">← กลับ</a>
     <div class="header-logo-badge">
       <img src="img/mascot.png" alt="ISUZU" class="header-mascot" onerror="this.style.display='none'">
     </div>
     <h2>ลงทะเบียนใบหน้าพนักงาน</h2>
-    <p class="instruction">ISUZU TSH • บันทึก 3 มุม: หน้าตรง / หันซ้ายเล็กน้อย / หันขวาเล็กน้อย<br>เพื่อความแม่นยำในการจดจำใบหน้าสูงสุด</p>
+    <p class="instruction">ISUZU TSH • ต้องถ่ายให้ครบทั้ง 3 มุมระบบจึงจะบันทึก<br>หน้าตรง / หันซ้ายเล็กน้อย / หันขวาเล็กน้อย</p>
   </div>
 
-  <div class="step-dots">
-    <div class="dot" id="dot1"></div>
-    <div class="dot" id="dot2"></div>
-    <div class="dot" id="dot3"></div>
+  <div class="stepper" aria-label="ขั้นตอนการลงทะเบียน 3 มุม">
+    <div class="step-item current" id="step1">
+      <div class="step-circle" id="stepCircle1">1</div>
+      <div class="step-label">หน้าตรง</div>
+    </div>
+    <div class="step-item" id="step2">
+      <div class="step-circle" id="stepCircle2">2</div>
+      <div class="step-label">หันซ้าย</div>
+    </div>
+    <div class="step-item" id="step3">
+      <div class="step-circle" id="stepCircle3">3</div>
+      <div class="step-label">หันขวา</div>
+    </div>
   </div>
 
   <div id="status">
     <span class="spinner"></span> กำลังโหลด AI Model...
   </div>
 
-  <div class="video-wrapper">
+  <div class="video-wrapper" id="videoWrapper">
+    <div class="camera-hud" id="cameraHud">มุมที่ 1/3 • มองตรง</div>
     <video id="video" autoplay muted playsinline webkit-playsinline></video>
   </div>
 
@@ -400,7 +531,11 @@
     </div>
 
     <button id="btnSave" onclick="saveFace()" disabled>
-      📸 บันทึกใบหน้า (ครั้งที่ 1: หน้าตรง) [0/3]
+      📸 ถ่ายมุมที่ 1: หน้าตรง [0/3]
+    </button>
+
+    <button type="button" id="btnReset" onclick="resetCurrentCapture()">
+      🔄 ยกเลิกและเริ่มถ่ายใหม่
     </button>
 
     <div id="msg"></div>
@@ -409,6 +544,31 @@
   <div class="footer" style="margin-top:28px;text-align:center;font-size:0.75em;color:#64748b;display:flex;flex-direction:column;gap:3px;">
     <div style="color:#e2e8f0;font-weight:700;letter-spacing:0.3px;">ISUZU TANG SIA HUAT NAKHON PATHOM</div>
     <div style="color:#94a3b8;letter-spacing:0.4px;">Developed by Sathaporn Marketing</div>
+  </div>
+</div>
+
+<!-- Exit Warning Modal -->
+<div id="exitConfirmModal" class="modal-overlay">
+  <div class="modal-card">
+    <div class="modal-icon-wrapper warn">
+      <svg class="modal-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+        <line x1="12" y1="9" x2="12" y2="13"></line>
+        <line x1="12" y1="17" x2="12.01" y2="17"></line>
+      </svg>
+    </div>
+    <div class="modal-title">ลงทะเบียนยังไม่เสร็จ!</div>
+    <p class="modal-desc" id="exitModalDesc">
+      ถ่ายไปแล้ว 1/3 มุม ข้อมูลยังไม่ถูกบันทึกลงระบบ หากออกตอนนี้จะต้องเริ่มถ่ายใหม่ทั้งหมด
+    </p>
+    <div class="modal-actions">
+      <button type="button" class="modal-btn modal-btn-primary" onclick="closeExitModal()">
+        📸 ทำต่อให้ครบ 3 มุม
+      </button>
+      <button type="button" class="modal-btn modal-btn-danger" onclick="confirmExitPage()">
+        ยืนยันออกจากหน้านี้ (ยกเลิกข้อมูล)
+      </button>
+    </div>
   </div>
 </div>
 
@@ -439,17 +599,26 @@
 </div>
 
 <script>
-  const API_URL   = localStorage.getItem('gasApiUrl') || (typeof GAS_API_URL !== 'undefined' ? GAS_API_URL : '');
-  const video     = document.getElementById('video');
-  const statusDiv = document.getElementById('status');
-  const btnSave   = document.getElementById('btnSave');
-  const msgDiv    = document.getElementById('msg');
+  const API_URL      = localStorage.getItem('gasApiUrl') || (typeof GAS_API_URL !== 'undefined' ? GAS_API_URL : '');
+  const video        = document.getElementById('video');
+  const videoWrapper = document.getElementById('videoWrapper');
+  const cameraHud    = document.getElementById('cameraHud');
+  const statusDiv    = document.getElementById('status');
+  const btnSave      = document.getElementById('btnSave');
+  const btnReset     = document.getElementById('btnReset');
+  const backBtn      = document.getElementById('backBtn');
+  const msgDiv       = document.getElementById('msg');
+
   let saveCounter = 0;
   let isModelLoaded = false;
   let isUsersLoaded = false;
   let isCameraActive = false;
+  let isSaving = false;
+  let allowExit = false;
+  let hasHistoryGuard = false;
   let existingUsers = [];
   let sessionDescriptors = [];
+  let uploadedCount = 0;
 
   // ตรวจสอบ In-App Browser (LINE, Facebook)
   function isInAppBrowser() {
@@ -457,23 +626,130 @@
     return /Line|FBAN|FBAV|Instagram|Twitter/i.test(ua);
   }
 
-  function getButtonLabel(counter) {
-    if (counter === 0) return '📸 บันทึกใบหน้า (ครั้งที่ 1: หน้าตรง) [0/3]';
-    if (counter === 1) return '📸 บันทึกมุมที่ 2 (หันซ้ายเล็กน้อย) [1/3]';
-    if (counter === 2) return '📸 บันทึกมุมที่ 3 (หันขวาเล็กน้อย) [2/3]';
-    return '✅ บันทึกครบ 3 มุมแล้ว [3/3]';
+  function isRegistrationInProgress() {
+    if (allowExit) return false;
+    return isSaving || (saveCounter > 0 && saveCounter < 3);
   }
 
-  function updateDots() {
+  function pushExitGuard() {
+    if (hasHistoryGuard) return;
+    try {
+      history.pushState({ regGuard: true }, '', location.href);
+      hasHistoryGuard = true;
+    } catch (e) {}
+  }
+
+  function openExitModal() {
+    const modal = document.getElementById('exitConfirmModal');
+    const desc = document.getElementById('exitModalDesc');
+    const remaining = Math.max(0, 3 - saveCounter);
+    if (desc) {
+      desc.innerHTML = `ถ่ายไปแล้ว <strong>${saveCounter}/3 มุม</strong> (เหลืออีก ${remaining} มุม)<br>ข้อมูลยังไม่ถูกส่งเข้าระบบ หากออกตอนนี้จะต้องเริ่มถ่ายใหม่ตั้งแต่ต้น`;
+    }
+    if (modal) modal.classList.add('active');
+  }
+
+  function closeExitModal() {
+    const modal = document.getElementById('exitConfirmModal');
+    if (modal) modal.classList.remove('active');
+  }
+
+  function confirmExitPage() {
+    allowExit = true;
+    closeExitModal();
+    stopCamera();
+    window.location.href = 'index.html';
+  }
+
+  backBtn.addEventListener('click', (e) => {
+    if (isSaving) {
+      e.preventDefault();
+      msgDiv.innerHTML = '<span class="msg-progress">⏳ กำลังส่งข้อมูลทั้ง 3 มุมเข้าระบบ กรุณารอสักครู่ อย่าเพิ่งออกจากหน้านี้</span>';
+      return;
+    }
+    if (isRegistrationInProgress()) {
+      e.preventDefault();
+      openExitModal();
+    }
+  });
+
+  window.addEventListener('popstate', () => {
+    if (isSaving) {
+      try { history.pushState({ regGuard: true }, '', location.href); } catch (e) {}
+      msgDiv.innerHTML = '<span class="msg-progress">⏳ กำลังส่งข้อมูลทั้ง 3 มุมเข้าระบบ กรุณารอสักครู่ อย่าเพิ่งออกจากหน้านี้</span>';
+      return;
+    }
+    if (isRegistrationInProgress()) {
+      try { history.pushState({ regGuard: true }, '', location.href); } catch (e) {}
+      openExitModal();
+    }
+  });
+
+  window.addEventListener('beforeunload', (e) => {
+    if (isRegistrationInProgress()) {
+      e.preventDefault();
+      e.returnValue = '';
+      return '';
+    }
+    stopCamera();
+  });
+
+  window.addEventListener('pagehide', () => {
+    if (!isRegistrationInProgress()) {
+      stopCamera();
+    }
+  });
+
+  function getButtonLabel(counter) {
+    if (counter === 0) return '📸 ถ่ายมุมที่ 1: หน้าตรง [0/3]';
+    if (counter === 1) return '📸 ถ่ายมุมที่ 2: หันซ้ายเล็กน้อย (เหลือ 2 มุม)';
+    if (counter === 2) return '📸 ถ่ายมุมที่ 3: หันขวาเล็กน้อย (มุมสุดท้าย)';
+    return '✅ ลงทะเบียนครบ 3 มุมแล้ว [3/3]';
+  }
+
+  function updateStepperAndHud() {
     [1, 2, 3].forEach(i => {
-      const dot = document.getElementById('dot' + i);
-      if (!dot) return;
-      if (saveCounter >= 3) {
-        dot.className = 'dot completed';
+      const item = document.getElementById('step' + i);
+      const circle = document.getElementById('stepCircle' + i);
+      if (!item || !circle) return;
+
+      if (i <= saveCounter) {
+        item.className = 'step-item done';
+        circle.textContent = '✓';
+      } else if (i === saveCounter + 1 && saveCounter < 3) {
+        item.className = 'step-item current';
+        circle.textContent = String(i);
       } else {
-        dot.className = 'dot' + (i <= saveCounter ? ' active' : '');
+        item.className = 'step-item';
+        circle.textContent = String(i);
       }
     });
+
+    if (cameraHud) {
+      if (saveCounter === 0) {
+        cameraHud.className = 'camera-hud';
+        cameraHud.textContent = 'มุมที่ 1/3 • มองตรง';
+      } else if (saveCounter === 1) {
+        cameraHud.className = 'camera-hud warn-hud';
+        cameraHud.textContent = 'ยังไม่เสร็จ • มุมที่ 2/3: หันซ้ายเล็กน้อย';
+      } else if (saveCounter === 2) {
+        cameraHud.className = 'camera-hud warn-hud';
+        cameraHud.textContent = 'เหลือมุมสุดท้าย • มุมที่ 3/3: หันขวาเล็กน้อย';
+      } else {
+        cameraHud.className = 'camera-hud done-hud';
+        cameraHud.textContent = '✅ ครบ 3 มุมแล้ว';
+      }
+    }
+
+    if (btnReset) {
+      btnReset.style.display = (saveCounter > 0 && saveCounter < 3 && !isSaving) ? 'block' : 'none';
+    }
+  }
+
+  function flashCaptureFeedback() {
+    if (!videoWrapper) return;
+    videoWrapper.classList.add('flash-capture');
+    setTimeout(() => videoWrapper.classList.remove('flash-capture'), 350);
   }
 
   function updateSaveButton(text, loading = false) {
@@ -484,7 +760,7 @@
   function checkReadiness() {
     if (isModelLoaded && isCameraActive && isUsersLoaded) {
       statusDiv.innerHTML = '<span style="color:#34d399">✅ ระบบและกล้องพร้อมใช้งาน</span>';
-      if (saveCounter < 3) {
+      if (saveCounter < 3 && !isSaving) {
         updateSaveButton(getButtonLabel(saveCounter), false);
       }
     }
@@ -497,17 +773,34 @@
     if (modal) modal.classList.add('active');
   }
 
+  function resetCurrentCapture() {
+    if (isSaving) return;
+    saveCounter = 0;
+    sessionDescriptors = [];
+    uploadedCount = 0;
+    const usernameInput = document.getElementById('username');
+    usernameInput.readOnly = false;
+    msgDiv.innerHTML = '';
+    updateStepperAndHud();
+    if (isModelLoaded && isCameraActive && isUsersLoaded) {
+      updateSaveButton(getButtonLabel(0), false);
+    }
+    usernameInput.focus();
+  }
+
   function resetForNextPerson() {
     const modal = document.getElementById('successModal');
     if (modal) modal.classList.remove('active');
 
     saveCounter = 0;
     sessionDescriptors = [];
+    uploadedCount = 0;
+    isSaving = false;
     const usernameInput = document.getElementById('username');
     usernameInput.readOnly = false;
     usernameInput.value = '';
 
-    updateDots();
+    updateStepperAndHud();
     msgDiv.innerHTML = '';
     statusDiv.innerHTML = '<span class="spinner"></span> กำลังเปิดกล้อง...';
     updateSaveButton(getButtonLabel(0), true);
@@ -579,9 +872,6 @@
     isCameraActive = false;
   }
 
-  window.addEventListener('beforeunload', stopCamera);
-  window.addEventListener('pagehide', stopCamera);
-
   async function initModels() {
     try {
       statusDiv.innerHTML = '<span class="spinner"></span> กำลังโหลด AI Model...';
@@ -624,22 +914,71 @@
     if (!API_URL) {
       statusDiv.innerHTML = '<span style="color:#f87171">❌ ยังไม่ได้ตั้งค่า API URL — <a href="index.html" style="color:#fbbf24">กลับหน้าหลักเพื่อตั้งค่าระบบ</a></span>';
     }
+    updateStepperAndHud();
     // เริ่มเปิดกล้องและโหลดโมเดลควบคู่กันเพื่อความรวดเร็วและรองรับมือถือ
     startCamera();
     initModels();
     loadExistingUsers();
   });
 
+  async function uploadAllCapturedFaces(name) {
+    isSaving = true;
+    updateStepperAndHud();
+    statusDiv.innerHTML = '<span class="spinner"></span> กำลังบันทึกข้อมูลทั้ง 3 มุมลงระบบ ห้ามปิดหน้านี้...';
+    msgDiv.innerHTML = '<span class="msg-progress">⏳ กำลังส่งข้อมูลใบหน้าครบ 3 มุมเข้าระบบ กรุณารอสักครู่...</span>';
+
+    try {
+      for (let i = uploadedCount; i < sessionDescriptors.length; i++) {
+        updateSaveButton(`⏳ กำลังบันทึกลงระบบ (${i + 1}/3)...`, true);
+        const descriptorArray = Array.from(sessionDescriptors[i]);
+        const res = await fetch(API_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'registerUser', name, faceDescriptor: descriptorArray })
+        });
+        const data = await res.json();
+        if (!data || !data.success) {
+          throw new Error((data && data.error) || 'บันทึกไม่สำเร็จ');
+        }
+        uploadedCount = i + 1;
+        existingUsers.push({ name: name, descriptor: sessionDescriptors[i] });
+      }
+
+      isSaving = false;
+      saveCounter = 3;
+      updateStepperAndHud();
+      stopCamera();
+      statusDiv.innerHTML = '<span style="color:#34d399">🎉 ลงทะเบียนใบหน้าครบ 3 มุมเสร็จสมบูรณ์!</span>';
+      msgDiv.innerHTML = '<span class="msg-success">🎉 บันทึกครบทั้ง 3 มุมเรียบร้อยแล้ว</span>';
+      updateSaveButton(getButtonLabel(3), true);
+      showSuccessModal(name);
+    } catch (e) {
+      isSaving = false;
+      updateStepperAndHud();
+      statusDiv.innerHTML = '<span style="color:#f87171">⚠️ ส่งข้อมูลไม่สำเร็จ กรุณากดลองใหม่อีกครั้ง</span>';
+      msgDiv.innerHTML = '<span class="msg-error">❌ บันทึกล้มเหลว: ' + e.message + ' (กดปุ่มด้านบนเพื่อส่งซ้ำ)</span>';
+      updateSaveButton('🔄 ลองส่งข้อมูลทั้ง 3 มุมอีกครั้ง', false);
+    }
+  }
+
   async function saveFace() {
+    if (isSaving) return;
+
     const usernameInput = document.getElementById('username');
     const name = usernameInput.value.trim();
     if (!name) return alert('กรุณาใส่ชื่อก่อน');
+
+    // กรณีถ่ายครบ 3 มุมแล้วแต่ส่งข้อมูลรอบก่อนล้มเหลว ให้กดส่งซ้ำได้เลยไม่ต้องถ่ายใหม่
+    if (sessionDescriptors.length === 3 && saveCounter < 3) {
+      await uploadAllCapturedFaces(name);
+      return;
+    }
 
     if (!video.srcObject || video.readyState < 2) {
       return alert('กล้องยังไม่พร้อมใช้งาน กรุณารอสักครู่แล้วลองใหม่');
     }
 
-    // 1. เช็คชื่อซ้ำ (เฉพาะตอนเริ่มบันทึกมุมที่ 1)
+    // 1. เช็คชื่อซ้ำ (เฉพาะตอนเริ่มถ่ายมุมที่ 1)
     if (saveCounter === 0) {
       const isDuplicateName = existingUsers.some(u => u.name.toLowerCase() === name.toLowerCase());
       if (isDuplicateName) {
@@ -648,8 +987,7 @@
       }
     }
 
-    updateSaveButton('⏳ กำลังประมวลผล...', true);
-    msgDiv.innerText = '';
+    updateSaveButton('⏳ กำลังตรวจจับใบหน้า...', true);
 
     const detection = await faceapi
       .detectSingleFace(video)
@@ -692,44 +1030,24 @@
       }
     }
 
-    const descriptorArray = Array.from(detection.descriptor);
+    // เก็บ descriptor ไว้ในเครื่องก่อน จะส่งเข้าระบบทีเดียวเมื่อครบ 3 มุม
+    sessionDescriptors.push(detection.descriptor);
+    flashCaptureFeedback();
 
-    try {
-      const res = await fetch(API_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'registerUser', name, faceDescriptor: descriptorArray })
-      });
-      const data = await res.json();
-      if (!data || !data.success) {
-        throw new Error((data && data.error) || 'บันทึกไม่สำเร็จ');
-      }
-
-      // บันทึก descriptor ไว้ใน sessionDescriptors เพื่อใช้เทียบมุมถัดไป
-      sessionDescriptors.push(detection.descriptor);
-      // เพิ่มลงใน existingUsers ด้วย ป้องกันการลงซ้ำใน session เดียวกัน
-      existingUsers.push({ name: name, descriptor: detection.descriptor });
-
-      saveCounter++;
-      updateDots();
-
-      if (saveCounter === 1) {
-        usernameInput.readOnly = true;
-        msgDiv.innerHTML = '<span class="msg-success">✅ บันทึกมุมที่ 1 (หน้าตรง) สำเร็จ! กรุณาหันซ้ายเล็กน้อยแล้วกดบันทึกครั้งที่ 2</span>';
-        updateSaveButton(getButtonLabel(1), false);
-      } else if (saveCounter === 2) {
-        msgDiv.innerHTML = '<span class="msg-success">✅ บันทึกมุมที่ 2 สำเร็จ! กรุณาหันขวาเล็กน้อยแล้วกดบันทึกครั้งสุดท้าย</span>';
-        updateSaveButton(getButtonLabel(2), false);
-      } else if (saveCounter >= 3) {
-        stopCamera();
-        statusDiv.innerHTML = '<span style="color:#34d399">🎉 ลงทะเบียนใบหน้าครบ 3 มุมเสร็จสมบูรณ์!</span>';
-        msgDiv.innerHTML = '<span class="msg-success">🎉 บันทึกครบทั้ง 3 มุมเรียบร้อยแล้ว</span>';
-        updateSaveButton(getButtonLabel(3), true);
-        showSuccessModal(name);
-      }
-    } catch (e) {
-      msgDiv.innerHTML = '<span class="msg-error">❌ บันทึกล้มเหลว: ' + e.message + '</span>';
-      updateSaveButton(getButtonLabel(saveCounter), false);
+    if (sessionDescriptors.length === 1) {
+      saveCounter = 1;
+      usernameInput.readOnly = true;
+      pushExitGuard();
+      updateStepperAndHud();
+      msgDiv.innerHTML = '<span class="msg-progress">⏳ เก็บมุมที่ 1/3 แล้ว <strong>(ยังไม่เสร็จ!)</strong><br>กรุณา<strong>หันซ้ายเล็กน้อย</strong> แล้วกดถ่ายมุมที่ 2</span>';
+      updateSaveButton(getButtonLabel(1), false);
+    } else if (sessionDescriptors.length === 2) {
+      saveCounter = 2;
+      updateStepperAndHud();
+      msgDiv.innerHTML = '<span class="msg-progress">⏳ เก็บมุมที่ 2/3 แล้ว <strong>(เหลืออีก 1 มุมสุดท้าย!)</strong><br>กรุณา<strong>หันขวาเล็กน้อย</strong> แล้วกดถ่ายเพื่อบันทึก</span>';
+      updateSaveButton(getButtonLabel(2), false);
+    } else if (sessionDescriptors.length >= 3) {
+      await uploadAllCapturedFaces(name);
     }
   }
 </script>
