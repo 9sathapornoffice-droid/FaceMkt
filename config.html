@@ -294,6 +294,25 @@
   let gpsTimeout = null;
   let bestCoords = null;
 
+  function parseRadiusKm(rawValue) {
+    const parsed = parseFloat(rawValue);
+    return (isNaN(parsed) || parsed < 0) ? 0.02 : parsed;
+  }
+
+  function clearGpsWatch() {
+    if (watchId !== null) {
+      navigator.geolocation.clearWatch(watchId);
+      watchId = null;
+    }
+    if (gpsTimeout !== null) {
+      clearTimeout(gpsTimeout);
+      gpsTimeout = null;
+    }
+  }
+
+  window.addEventListener('beforeunload', clearGpsWatch);
+  window.addEventListener('pagehide', clearGpsWatch);
+
   function initMap() {
     const latInput = document.getElementById('lat');
     const lngInput = document.getElementById('lng');
@@ -308,7 +327,7 @@
       initLng = 100.5018;
     }
 
-    const radKm = parseFloat(radiusInput.value) || 0.02;
+    const radKm = parseRadiusKm(radiusInput.value);
 
     // Leaflet icon fix for missing asset paths
     delete L.Icon.Default.prototype._getIconUrl;
@@ -360,7 +379,7 @@
     if (!map || !marker) return;
     const pos = [lat, lng];
     marker.setLatLng(pos);
-    const radKm = parseFloat(document.getElementById('radius').value) || 0.02;
+    const radKm = parseRadiusKm(document.getElementById('radius').value);
     if (circle) {
       circle.setLatLng(pos);
       circle.setRadius(radKm * 1000);
@@ -373,7 +392,7 @@
   function handleManualInputChange() {
     const latVal = parseFloat(document.getElementById('lat').value);
     const lngVal = parseFloat(document.getElementById('lng').value);
-    const radKm = parseFloat(document.getElementById('radius').value) || 0.02;
+    const radKm = parseRadiusKm(document.getElementById('radius').value);
 
     if (!isNaN(latVal) && !isNaN(lngVal)) {
       updateMapPosition(latVal, lngVal, false);
@@ -400,7 +419,9 @@
   };
 
   function loadGpsConfig(apiUrl) {
-    fetch(apiUrl + '?action=getConfig')
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    fetch(apiUrl + '?action=getConfig', { signal: controller.signal })
       .then(r => r.json())
       .then(config => {
         if (config.lat !== undefined && config.lat !== 0 && config.lat !== '') {
@@ -421,7 +442,10 @@
           updateMapPosition(latVal, lngVal, true);
         }
       })
-      .catch(() => {}); // ถ้าโหลดไม่ได้ก็ข้ามไป
+      .catch(() => {
+        showMsg('⚠️ โหลดค่า GPS เดิมจากเซิร์ฟเวอร์ไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ตก่อนบันทึก', 'error');
+      })
+      .finally(() => clearTimeout(timer));
   }
 
   function getCurrentLocation() {
@@ -538,11 +562,16 @@
     const btnSave = document.querySelector('.btn-save');
 
     if (!apiUrl) return showMsg('❌ กรุณากรอก API URL', 'error');
+    if (!/^https?:\/\/.+/i.test(apiUrl)) return showMsg('❌ รูปแบบ API URL ไม่ถูกต้อง (ต้องขึ้นต้นด้วย https://)', 'error');
     if (lat === '' || lng === '' || radius === '') return showMsg('❌ กรุณากรอกข้อมูล GPS ให้ครบ', 'error');
-    if (parseFloat(radius) < 0) return showMsg('❌ รัศมีต้องไม่ติดลบ (ใส่ 0 หากไม่จำกัดพื้นที่)', 'error');
+    const parsedLat = parseFloat(lat);
+    const parsedLng = parseFloat(lng);
+    const parsedRadius = parseFloat(radius);
+    if (isNaN(parsedLat) || parsedLat < -90 || parsedLat > 90 || isNaN(parsedLng) || parsedLng < -180 || parsedLng > 180) {
+      return showMsg('❌ ค่า Latitude หรือ Longitude อยู่นอกช่วงที่ถูกต้อง', 'error');
+    }
+    if (isNaN(parsedRadius) || parsedRadius < 0) return showMsg('❌ รัศมีต้องไม่ติดลบ (ใส่ 0 หากไม่จำกัดพื้นที่)', 'error');
 
-    // บันทึก API URL ลง localStorage
-    localStorage.setItem('gasApiUrl', apiUrl);
     if (btnSave) btnSave.disabled = true;
     showMsg('⏳ กำลังบันทึก...', '');
 
@@ -554,15 +583,16 @@
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({
           action: 'saveConfig',
-          lat,
-          lng,
-          radius,
+          lat: parsedLat,
+          lng: parsedLng,
+          radius: parsedRadius,
           password: sessionStorage.getItem('adminPwd') || ''
         }),
         signal: controller.signal
       });
       const data = await res.json();
       if (data && data.success) {
+        localStorage.setItem('gasApiUrl', apiUrl);
         showMsg('✅ ' + (data.message || 'บันทึกสำเร็จ'), 'success');
       } else {
         throw new Error((data && data.error) || 'บันทึกไม่สำเร็จ');

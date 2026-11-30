@@ -396,6 +396,9 @@
   let consecutiveMatchCount  = 0;
   let ignoreResetTimer       = null;
   let isScanning             = false;
+  let isInitializing         = false;
+  let isStartingCamera       = false;
+  let isConfirming           = false;
   let scanTimeout            = null;
   let currentMatch           = null;
   let currentLat             = null;
@@ -430,6 +433,8 @@
   }
 
   async function init() {
+    if (isInitializing) return;
+    isInitializing = true;
     try {
       mainStatus.innerText = '⏳ กำลังเตรียมระบบและตรวจสอบ GPS...';
       mainStatus.style.color = '#94a3b8';
@@ -454,58 +459,76 @@
       btnStart.style.display = 'inline-block';
     } catch (e) {
       showError(e.message);
+    } finally {
+      isInitializing = false;
     }
   }
 
   // ===== GPS =====
-  function checkGPS() {
+  function getPositionWithFallback() {
     return new Promise((resolve, reject) => {
       if (!navigator.geolocation) {
         reject(new Error('Browser ไม่รองรับ GPS'));
         return;
       }
       navigator.geolocation.getCurrentPosition(
-        async pos => {
-          currentLat = pos.coords.latitude;
-          currentLng = pos.coords.longitude;
-
-          try {
-            const config = await fetchWithTimeout(API_URL + '?action=getConfig').then(r => r.json());
-
-            if (!config.lat || !config.lng || config.radius == 0) {
-              gpsStatus.innerHTML = '<span style="color:#34d399">📍 GPS: ไม่จำกัดพื้นที่</span>';
-              resolve({ inRange: true });
-              return;
-            }
-
-            const dist = haversineKm(currentLat, currentLng, config.lat, config.lng);
-            const distMeters = Math.round(dist * 1000);
-            const allowedMeters = Math.round(config.radius * 1000);
-            const distText = dist < 1 ? `${distMeters} เมตร` : `${dist.toFixed(3)} km`;
-            const allowedText = config.radius < 1 ? `${allowedMeters} เมตร` : `${config.radius} km`;
-
-            if (dist <= config.radius) {
-              gpsStatus.innerHTML = `<span style="color:#34d399">📍 GPS: OK (ห่างจุดเช็คอิน ${distText})</span>`;
-              resolve({ inRange: true });
-            } else {
-              gpsStatus.innerHTML = `<span style="color:#f87171">📍 GPS: ห่างเกินไป (${distText} / กำหนด ${allowedText})</span>`;
-              gpsAlertBox.style.display = 'block';
-              mainStatus.innerText = '⛔ ไม่อนุญาตให้สแกน (อยู่นอกพื้นที่)';
-              overlayStatus.innerText = 'Out of Range';
-              resolve({ inRange: false });
-            }
-          } catch (e) {
-            reject(new Error('เชื่อมต่อ API ไม่ได้: ' + e.message));
-          }
-        },
+        resolve,
         err => {
-          let errText = 'กรุณาเปิด GPS และอนุญาตสิทธิ์พิกัดตำแหน่งในเบราว์เซอร์';
-          if (err.code === 1) errText = '⛔ คุณไม่อนุญาตให้เข้าถึง GPS กรุณาเปิดสิทธิ์ในตั้งค่าเบราว์เซอร์';
-          reject(new Error(errText));
+          if (err.code === 1) {
+            reject(new Error('⛔ คุณไม่อนุญาตให้เข้าถึง GPS กรุณาเปิดสิทธิ์ในตั้งค่าเบราว์เซอร์'));
+            return;
+          }
+          // หาก high accuracy หมดเวลา (มักเกิดในอาคาร) ให้ลองใหม่แบบปกติอัตโนมัติ
+          navigator.geolocation.getCurrentPosition(
+            resolve,
+            err2 => {
+              let errText = 'กรุณาเปิด GPS และอนุญาตสิทธิ์พิกัดตำแหน่งในเบราว์เซอร์';
+              if (err2.code === 1) errText = '⛔ คุณไม่อนุญาตให้เข้าถึง GPS กรุณาเปิดสิทธิ์ในตั้งค่าเบราว์เซอร์';
+              else if (err2.code === 3) errText = '⏳ รับสัญญาณ GPS ช้าเกินไป กรุณาขยับไปใกล้หน้าต่างหรือที่โล่งแล้วลองใหม่';
+              reject(new Error(errText));
+            },
+            { enableHighAccuracy: false, timeout: 10000, maximumAge: 15000 }
+          );
         },
         { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
       );
     });
+  }
+
+  async function checkGPS() {
+    const pos = await getPositionWithFallback();
+    currentLat = pos.coords.latitude;
+    currentLng = pos.coords.longitude;
+    const accMeters = Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null;
+    const accLabel = accMeters !== null ? ` (±${accMeters}ม.)` : '';
+
+    try {
+      const config = await fetchWithTimeout(API_URL + '?action=getConfig').then(r => r.json());
+
+      if (!config.lat || !config.lng || config.radius == 0) {
+        gpsStatus.innerHTML = `<span style="color:#34d399">📍 GPS: ไม่จำกัดพื้นที่${accLabel}</span>`;
+        return { inRange: true };
+      }
+
+      const dist = haversineKm(currentLat, currentLng, config.lat, config.lng);
+      const distMeters = Math.round(dist * 1000);
+      const allowedMeters = Math.round(config.radius * 1000);
+      const distText = dist < 1 ? `${distMeters} เมตร` : `${dist.toFixed(3)} km`;
+      const allowedText = config.radius < 1 ? `${allowedMeters} เมตร` : `${config.radius} km`;
+
+      if (dist <= config.radius) {
+        gpsStatus.innerHTML = `<span style="color:#34d399">📍 GPS: OK (ห่างจุดเช็คอิน ${distText}${accLabel})</span>`;
+        return { inRange: true };
+      } else {
+        gpsStatus.innerHTML = `<span style="color:#f87171">📍 GPS: ห่างเกินไป (${distText} / กำหนด ${allowedText}${accLabel})</span>`;
+        gpsAlertBox.style.display = 'block';
+        mainStatus.innerText = '⛔ ไม่อนุญาตให้สแกน (อยู่นอกพื้นที่)';
+        overlayStatus.innerText = 'Out of Range';
+        return { inRange: false };
+      }
+    } catch (e) {
+      throw new Error('เชื่อมต่อ API ไม่ได้: ' + e.message);
+    }
   }
 
   // ===== Load AI =====
@@ -533,7 +556,7 @@
       const faceMap = new Map();
       data.forEach(u => {
         const name = (u.label || '').trim();
-        if (!name || !Array.isArray(u.descriptor) || u.descriptor.length !== 128) return;
+        if (!name || !Array.isArray(u.descriptor) || u.descriptor.length !== 128 || !u.descriptor.every(n => typeof n === 'number' && Number.isFinite(n))) return;
         if (!faceMap.has(name)) {
           faceMap.set(name, []);
         }
@@ -582,6 +605,10 @@
 
   // ===== Camera =====
   async function startCamera() {
+    if (isStartingCamera) return;
+    isStartingCamera = true;
+    stopCamera();
+
     if (ignoreResetTimer) {
       clearTimeout(ignoreResetTimer);
       ignoreResetTimer = null;
@@ -623,6 +650,8 @@
       }
       showError(errText);
       btnStart.style.display = 'inline-block';
+    } finally {
+      isStartingCamera = false;
     }
   }
 
@@ -786,6 +815,9 @@
   }
 
   async function confirmAttendance() {
+    if (isConfirming || !currentMatch) return;
+    isConfirming = true;
+
     const btn = document.getElementById('btnConfirm');
     btn.disabled   = true;
     btn.innerText  = 'กำลังบันทึก...';
@@ -805,6 +837,7 @@
       stopCamera();
       window.location.href = 'index.html';
     } catch (e) {
+      isConfirming  = false;
       alert('❌ บันทึกล้มเหลว: ' + e.message);
       btn.disabled  = false;
       btn.innerText = isOutMode ? '✅ ยืนยันออกงาน' : '✅ ยืนยันเข้างาน';
@@ -867,6 +900,7 @@
 
   // ===== Helpers =====
   function retryInit() {
+    stopCamera();
     gpsAlertBox.style.display = 'none';
     btnStart.style.display = 'none';
     gpsStatus.innerHTML = '';

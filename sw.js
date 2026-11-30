@@ -1,4 +1,4 @@
-const CACHE_NAME = 'isuzu-facescan-v7';
+const CACHE_NAME = 'isuzu-facescan-v8';
 const STATIC_ASSETS = [
   'index.html',
   'scan.html',
@@ -37,6 +37,10 @@ self.addEventListener('activate', event => {
 
 // Fetch: Cache-First for AI Models, Network-First for app pages, bypass GAS API
 self.addEventListener('fetch', event => {
+  if (event.request.method !== 'GET') {
+    return;
+  }
+
   const url = new URL(event.request.url);
 
   // Bypass Google Apps Script API calls

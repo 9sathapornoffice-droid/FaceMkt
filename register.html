@@ -613,6 +613,7 @@
   let isModelLoaded = false;
   let isUsersLoaded = false;
   let isCameraActive = false;
+  let isStartingCamera = false;
   let isSaving = false;
   let allowExit = false;
   let hasHistoryGuard = false;
@@ -773,6 +774,7 @@
   }
 
   function checkReadiness() {
+    if (!API_URL) return;
     if (isModelLoaded && isCameraActive && isUsersLoaded) {
       statusDiv.innerHTML = '<span style="color:#34d399">✅ ระบบและกล้องพร้อมใช้งาน</span>';
       if (saveCounter < 3 && !isSaving) {
@@ -851,7 +853,10 @@
   }
 
   async function startCamera() {
+    if (isStartingCamera) return;
+    isStartingCamera = true;
     try {
+      stopCamera();
       video.setAttribute('playsinline', 'true');
       video.setAttribute('webkit-playsinline', 'true');
       video.muted = true;
@@ -876,6 +881,8 @@
         errText = '⚠️ กล้องกำลังถูกใช้งานโดยแอปอื่น กรุณาปิดแอปอื่นแล้วลองใหม่';
       }
       statusDiv.innerHTML = '<span style="color:#f87171">' + errText + '</span><br><button onclick="startCamera()" style="margin-top:8px;padding:6px 14px;background:rgba(255,255,255,0.15);border:1px solid rgba(255,255,255,0.3);border-radius:12px;color:#fff;cursor:pointer;">🔄 ลองเปิดกล้องอีกครั้ง</button>';
+    } finally {
+      isStartingCamera = false;
     }
   }
 
@@ -912,7 +919,7 @@
 
   async function loadExistingUsers() {
     if (!API_URL) {
-      isUsersLoaded = true;
+      isUsersLoaded = false;
       return;
     }
     try {
@@ -920,7 +927,12 @@
       const data = await res.json();
       if (Array.isArray(data)) {
         existingUsers = data
-          .filter(u => u && u.label && Array.isArray(u.descriptor) && u.descriptor.length === 128)
+          .filter(u =>
+            u && u.label &&
+            Array.isArray(u.descriptor) &&
+            u.descriptor.length === 128 &&
+            u.descriptor.every(n => typeof n === 'number' && Number.isFinite(n))
+          )
           .map(u => ({
             name: String(u.label).trim(),
             descriptor: new Float32Array(u.descriptor)
@@ -955,20 +967,41 @@
     msgDiv.innerHTML = '<span class="msg-progress">⏳ กำลังส่งข้อมูลใบหน้าครบ 3 มุมเข้าระบบ กรุณารอสักครู่...</span>';
 
     try {
-      for (let i = uploadedCount; i < sessionDescriptors.length; i++) {
-        updateSaveButton(`⏳ กำลังบันทึกลงระบบ (${i + 1}/3)...`, true);
-        const descriptorArray = Array.from(sessionDescriptors[i]);
-        const res = await fetchWithTimeout(API_URL, {
+      let batchDone = false;
+      if (uploadedCount === 0) {
+        updateSaveButton('⏳ กำลังบันทึกครบ 3 มุมลงระบบ...', true);
+        const batchPayload = sessionDescriptors.map(d => Array.from(d));
+        const batchRes = await fetchWithTimeout(API_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action: 'registerUser', name, faceDescriptor: descriptorArray })
-        }, 20000);
-        const data = await res.json();
-        if (!data || !data.success) {
-          throw new Error((data && data.error) || 'บันทึกไม่สำเร็จ');
+          body: JSON.stringify({ action: 'registerUserBatch', name, faceDescriptors: batchPayload })
+        }, 25000);
+        const batchData = await batchRes.json();
+        if (batchData && batchData.success) {
+          sessionDescriptors.forEach(d => existingUsers.push({ name: name, descriptor: d }));
+          uploadedCount = sessionDescriptors.length;
+          batchDone = true;
+        } else if (batchData && batchData.error && !String(batchData.error).includes('Unknown action')) {
+          throw new Error(batchData.error);
         }
-        uploadedCount = i + 1;
-        existingUsers.push({ name: name, descriptor: sessionDescriptors[i] });
+      }
+
+      if (!batchDone) {
+        for (let i = uploadedCount; i < sessionDescriptors.length; i++) {
+          updateSaveButton(`⏳ กำลังบันทึกลงระบบ (${i + 1}/3)...`, true);
+          const descriptorArray = Array.from(sessionDescriptors[i]);
+          const res = await fetchWithTimeout(API_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'registerUser', name, faceDescriptor: descriptorArray })
+          }, 20000);
+          const data = await res.json();
+          if (!data || !data.success) {
+            throw new Error((data && data.error) || 'บันทึกไม่สำเร็จ');
+          }
+          uploadedCount = i + 1;
+          existingUsers.push({ name: name, descriptor: sessionDescriptors[i] });
+        }
       }
 
       isSaving = false;
@@ -994,6 +1027,9 @@
     const usernameInput = document.getElementById('username');
     const name = usernameInput.value.trim();
     if (!name) return alert('กรุณาใส่ชื่อก่อน');
+    if (/^[=+\-@]/.test(name)) {
+      return alert('⚠️ ชื่อพนักงานห้ามขึ้นต้นด้วยอักขระพิเศษ (=, +, -, @)');
+    }
 
     // กรณีถ่ายครบ 3 มุมแล้วแต่ส่งข้อมูลรอบก่อนล้มเหลว ให้กดส่งซ้ำได้เลยไม่ต้องถ่ายใหม่
     if (sessionDescriptors.length === 3 && saveCounter < 3) {

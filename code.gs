@@ -65,6 +65,8 @@ function doPost(e) {
 
     if (action === 'registerUser') {
       result = registerUser(data.name, data.faceDescriptor);
+    } else if (action === 'registerUserBatch') {
+      result = registerUserBatch(data.name, data.faceDescriptors);
     } else if (action === 'logAttendance') {
       result = logAttendance(data.name, data.lat, data.lng, data.type);
     } else if (action === 'saveConfig') {
@@ -84,6 +86,53 @@ function doPost(e) {
 }
 
 // --- ส่วนจัดการใบหน้า (Users) ---
+function isValidDescriptor_(desc) {
+  return Array.isArray(desc) &&
+    desc.length === 128 &&
+    desc.every(v => typeof v === 'number' && isFinite(v));
+}
+
+function registerUserBatch(name, faceDescriptors) {
+  if (!name || !Array.isArray(faceDescriptors)) {
+    return { success: false, error: 'Missing required fields' };
+  }
+
+  name = String(name).trim();
+  if (!name) {
+    return { success: false, error: 'ชื่อพนักงานต้องไม่เป็นค่าว่าง' };
+  }
+  if (/^[=+\-@]/.test(name)) {
+    return { success: false, error: 'ชื่อพนักงานห้ามขึ้นต้นด้วยอักขระพิเศษ (=, +, -, @)' };
+  }
+  if (faceDescriptors.length !== 3) {
+    return { success: false, error: 'ต้องส่งข้อมูลใบหน้าครบทั้ง 3 มุม' };
+  }
+  for (let i = 0; i < faceDescriptors.length; i++) {
+    if (!isValidDescriptor_(faceDescriptors[i])) {
+      return { success: false, error: 'ข้อมูลโครงสร้างใบหน้ามุมที่ ' + (i + 1) + ' ไม่สมบูรณ์' };
+    }
+  }
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('Users');
+  if (!sheet) {
+    sheet = ss.insertSheet('Users');
+    sheet.appendRow(['Name', 'Descriptor', 'CreatedAt']);
+  }
+
+  const data = sheet.getDataRange().getValues();
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0]).trim().toLowerCase() === name.toLowerCase()) {
+      return { success: false, error: 'ชื่อพนักงานนี้ถูกลงทะเบียนไว้แล้ว' };
+    }
+  }
+
+  const now = new Date();
+  const rows = faceDescriptors.map(desc => [name, JSON.stringify(desc), now]);
+  sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, 3).setValues(rows);
+  return { success: true, message: 'บันทึกข้อมูลใบหน้าครบทั้ง 3 มุมเรียบร้อย' };
+}
+
 function registerUser(name, faceDescriptor) {
   if (!name || !faceDescriptor) {
     return { success: false, error: 'Missing required fields' };
@@ -97,7 +146,7 @@ function registerUser(name, faceDescriptor) {
     return { success: false, error: 'ชื่อพนักงานห้ามขึ้นต้นด้วยอักขระพิเศษ (=, +, -, @)' };
   }
 
-  if (!Array.isArray(faceDescriptor) || faceDescriptor.length !== 128) {
+  if (!isValidDescriptor_(faceDescriptor)) {
     return { success: false, error: 'ข้อมูลโครงสร้างใบหน้าไม่สมบูรณ์ (ต้องมี 128 ค่า)' };
   }
 
@@ -139,7 +188,7 @@ function getKnownFaces() {
     if (name && jsonStr) {
       try {
         const parsed = JSON.parse(jsonStr);
-        if (Array.isArray(parsed) && parsed.length === 128) {
+        if (isValidDescriptor_(parsed)) {
           users.push({ label: name, descriptor: parsed });
         }
       } catch (e) {}
@@ -182,8 +231,12 @@ function findLatestLogToday_(sheet, cleanName, dateStr, now, tz) {
       const hh = parseInt(parts[0], 10) || 0;
       const mm = parseInt(parts[1], 10) || 0;
       const ssSec = parseInt(parts[2], 10) || 0;
-      const prevDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, ssSec);
-      const diffMinutes = (now.getTime() - prevDate.getTime()) / 60000;
+      const nowParts = Utilities.formatDate(now, tz, 'HH:mm:ss').split(':');
+      const nowSec = (parseInt(nowParts[0], 10) || 0) * 3600 +
+                     (parseInt(nowParts[1], 10) || 0) * 60 +
+                     (parseInt(nowParts[2], 10) || 0);
+      const prevSec = hh * 3600 + mm * 60 + ssSec;
+      const diffMinutes = (nowSec - prevSec) / 60;
       const timeText = String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0');
       return { diffMinutes, timeText };
     }
@@ -204,8 +257,12 @@ function haversineKm_(lat1, lon1, lat2, lon2) {
 }
 
 function logAttendance(name, lat, lng, type) {
+  name = String(name || '').trim();
   if (!name) {
     return { success: false, error: 'Missing required fields' };
+  }
+  if (/^[=+\-@]/.test(name)) {
+    return { success: false, error: 'ชื่อพนักงานไม่ถูกต้อง' };
   }
 
   // ตรวจสอบพิกัด GPS ฝั่ง Server ป้องกันการเลี่ยงตรวจสอบจากหน้าเว็บ
