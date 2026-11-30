@@ -1,4 +1,4 @@
-const CACHE_NAME = 'isuzu-facescan-v1';
+const CACHE_NAME = 'isuzu-facescan-v2';
 const STATIC_ASSETS = [
   'index.html',
   'scan.html',

@@ -66,7 +66,7 @@ function doPost(e) {
     if (action === 'registerUser') {
       result = registerUser(data.name, data.faceDescriptor);
     } else if (action === 'logAttendance') {
-      result = logAttendance(data.name, data.lat, data.lng);
+      result = logAttendance(data.name, data.lat, data.lng, data.type);
     } else if (action === 'saveConfig') {
       result = saveConfig(data.lat, data.lng, data.radius);
     } else {
@@ -140,15 +140,19 @@ function getKnownFaces() {
 }
 
 // --- ส่วนบันทึกเวลา (Attendance) ---
-function logAttendance(name, lat, lng) {
+function logAttendance(name, lat, lng, type) {
   if (!name) {
     return { success: false, error: 'Missing required fields' };
   }
 
+  const isOut = type === 'out';
+  const sheetName = isOut ? 'Attendance_Out' : 'Attendance';
+  const successMessage = isOut ? 'บันทึกเวลาออกงานสำเร็จ' : 'บันทึกเวลาเข้างานสำเร็จ';
+
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sheet = ss.getSheetByName('Attendance');
+  var sheet = ss.getSheetByName(sheetName);
   if (!sheet) {
-    sheet = ss.insertSheet('Attendance');
+    sheet = ss.insertSheet(sheetName);
     sheet.appendRow(['Name', 'Time', 'Date', 'Latitude', 'Longitude', 'Google Map Link']);
   }
 
@@ -165,7 +169,7 @@ function logAttendance(name, lat, lng) {
     lng || '-',
     mapLink
   ]);
-  return { success: true, message: 'บันทึกเวลาสำเร็จ' };
+  return { success: true, message: successMessage };
 }
 
 // --- ส่วนจัดการ Config (GPS) ---

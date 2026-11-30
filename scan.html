@@ -254,6 +254,13 @@
       box-shadow: 0 8px 30px rgba(230,0,18,0.6);
       transform: translateY(-1px);
     }
+    .btn-confirm.mode-out {
+      background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+      box-shadow: 0 6px 20px rgba(245, 158, 11, 0.4);
+    }
+    .btn-confirm.mode-out:hover:not(:disabled) {
+      box-shadow: 0 8px 30px rgba(245, 158, 11, 0.6);
+    }
     .btn-confirm:disabled { background: rgba(255,255,255,0.08); color: #64748b; box-shadow: none; }
     .btn-cancel {
       background: rgba(255,255,255,0.05);
@@ -335,6 +342,21 @@
   const gpsStatus      = document.getElementById('gps-status');
   const gpsAlertBox    = document.getElementById('gps-alert-box');
   const btnStart       = document.getElementById('btnStart');
+
+  const urlParams      = new URLSearchParams(window.location.search);
+  const scanMode       = urlParams.get('mode') === 'out' ? 'out' : 'in';
+  const isOutMode      = scanMode === 'out';
+
+  if (isOutMode) {
+    document.title = 'สแกนออกงาน';
+    const pageHeading = document.querySelector('.header-branding h2');
+    if (pageHeading) pageHeading.innerText = 'สแกนออกงาน';
+    const btnConfirmEl = document.getElementById('btnConfirm');
+    if (btnConfirmEl) {
+      btnConfirmEl.innerText = '✅ ยืนยันออกงาน';
+      btnConfirmEl.classList.add('mode-out');
+    }
+  }
 
   const MATCH_THRESHOLD = 0.39;
   const AMBIGUOUS_MARGIN = 0.035;
@@ -687,7 +709,8 @@
 
     const now = new Date();
     const timeStr = now.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
-    document.getElementById('modalTime').innerText  = 'เวลาเข้างาน: ' + timeStr + ' น.';
+    const timeLabel = isOutMode ? 'เวลาออกงาน: ' : 'เวลาเข้างาน: ';
+    document.getElementById('modalTime').innerText  = timeLabel + timeStr + ' น.';
 
     const pct = ((1 - match.score) * 100).toFixed(1);
     document.getElementById('modalScore').innerText = 'ความเหมือน: ' + pct + '%';
@@ -705,7 +728,7 @@
       const res = await fetch(API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'logAttendance', name: currentMatch, lat: currentLat, lng: currentLng })
+        body: JSON.stringify({ action: 'logAttendance', name: currentMatch, lat: currentLat, lng: currentLng, type: scanMode })
       });
       const data = await res.json();
       if (!data || !data.success) {
@@ -718,7 +741,7 @@
     } catch (e) {
       alert('❌ บันทึกล้มเหลว: ' + e.message);
       btn.disabled  = false;
-      btn.innerText = '✅ ยืนยันเข้างาน';
+      btn.innerText = isOutMode ? '✅ ยืนยันออกงาน' : '✅ ยืนยันเข้างาน';
     }
   }
 
