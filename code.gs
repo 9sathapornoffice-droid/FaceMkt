@@ -100,7 +100,10 @@ function registerUser(name, faceDescriptor) {
 
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName('Users');
-  if (!sheet) sheet = ss.insertSheet('Users');
+  if (!sheet) {
+    sheet = ss.insertSheet('Users');
+    sheet.appendRow(['Name', 'Descriptor', 'CreatedAt']);
+  }
 
   const data = sheet.getDataRange().getValues();
   let count = 0;
@@ -157,12 +160,58 @@ function logAttendance(name, lat, lng, type) {
   }
 
   const now = new Date();
+  const tz = Session.getScriptTimeZone();
   const mapLink = (lat && lng) ? `https://www.google.com/maps?q=${lat},${lng}` : '';
-  const dateStr = Utilities.formatDate(now, Session.getScriptTimeZone(), 'd/M/yyyy');
-  const timeStr = Utilities.formatDate(now, Session.getScriptTimeZone(), 'HH:mm:ss');
+  const dateStr = Utilities.formatDate(now, tz, 'd/M/yyyy');
+  const timeStr = Utilities.formatDate(now, tz, 'HH:mm:ss');
+
+  // ป้องกันการสแกนซ้ำติดกันภายใน 5 นาที (พนักงานคนเดิม + วันเดิม + ชีตเดิม)
+  const lastRow = sheet.getLastRow();
+  if (lastRow > 1) {
+    const checkCount = Math.min(lastRow - 1, 50);
+    const startRow = lastRow - checkCount + 1;
+    const recentRows = sheet.getRange(startRow, 1, checkCount, 3).getValues();
+    const cleanName = String(name).trim().toLowerCase();
+
+    for (let i = recentRows.length - 1; i >= 0; i--) {
+      const rowName = String(recentRows[i][0]).trim().toLowerCase();
+      if (rowName !== cleanName) continue;
+
+      const rawDate = recentRows[i][2];
+      const rowDateStr = (rawDate instanceof Date)
+        ? Utilities.formatDate(rawDate, tz, 'd/M/yyyy')
+        : String(rawDate).trim();
+
+      if (rowDateStr !== dateStr) break;
+
+      const rawTime = recentRows[i][1];
+      const rowTimeStr = (rawTime instanceof Date)
+        ? Utilities.formatDate(rawTime, tz, 'HH:mm:ss')
+        : String(rawTime).trim();
+
+      const parts = rowTimeStr.split(':');
+      if (parts.length >= 2) {
+        const hh = parseInt(parts[0], 10) || 0;
+        const mm = parseInt(parts[1], 10) || 0;
+        const ssSec = parseInt(parts[2], 10) || 0;
+        const prevDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, ssSec);
+        const diffMinutes = (now.getTime() - prevDate.getTime()) / 60000;
+        if (diffMinutes >= 0 && diffMinutes < 5) {
+          const actionLabel = isOut ? 'ออกงาน' : 'เข้างาน';
+          const hhPad = String(hh).padStart(2, '0');
+          const mmPad = String(mm).padStart(2, '0');
+          return {
+            success: false,
+            error: `คุณได้สแกน${actionLabel}ไปแล้วเมื่อ ${hhPad}:${mmPad} น. (กรุณารอ 5 นาทีหากต้องการสแกนใหม่)`
+          };
+        }
+      }
+      break;
+    }
+  }
 
   sheet.appendRow([
-    name,
+    String(name).trim(),
     timeStr,
     "'" + dateStr,
     lat || '-',

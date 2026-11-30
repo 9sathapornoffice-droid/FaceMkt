@@ -425,7 +425,7 @@
       บันทึกข้อมูลใบหน้าของ <strong id="modalEmployeeName"></strong> ครบทั้ง 3 มุมเรียบร้อยแล้ว คุณสามารถไปที่หน้าสแกนเพื่อลงเวลาเข้างานได้ทันที
     </p>
     <div class="modal-actions">
-      <a href="scan.html" class="modal-btn modal-btn-primary">
+      <a href="scan.html?mode=in" class="modal-btn modal-btn-primary">
         📷 ไปหน้าสแกนเข้างานเลย
       </a>
       <button type="button" class="modal-btn modal-btn-secondary" onclick="resetForNextPerson()">
@@ -525,7 +525,7 @@
     }
 
     const constraintOptions = [
-      { video: { facingMode: { ideal: 'user' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+      { video: { facingMode: { ideal: 'user' }, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false },
       { video: { facingMode: 'user' }, audio: false },
       { video: { facingMode: { ideal: 'user' } }, audio: false },
       { video: true, audio: false }
@@ -587,7 +587,7 @@
       statusDiv.innerHTML = '<span class="spinner"></span> กำลังโหลด AI Model...';
       const MODEL_URL = 'https://justadudewhohacks.github.io/face-api.js/models';
       await Promise.all([
-        faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
+        faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
         faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
         faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
       ]);
@@ -651,10 +651,17 @@
     updateSaveButton('⏳ กำลังประมวลผล...', true);
     msgDiv.innerText = '';
 
-    const detection = await faceapi
-      .detectSingleFace(video)
-      .withFaceLandmarks()
-      .withFaceDescriptor();
+    let detection;
+    try {
+      detection = await faceapi
+        .detectSingleFace(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 }))
+        .withFaceLandmarks()
+        .withFaceDescriptor();
+    } catch (detErr) {
+      msgDiv.innerHTML = '<span class="msg-error">❌ ตรวจจับใบหน้าขัดข้อง: ' + detErr.message + '</span>';
+      updateSaveButton(getButtonLabel(saveCounter), false);
+      return;
+    }
 
     if (!detection) {
       alert('ไม่พบใบหน้า! กรุณามองกล้องให้ชัดเจน');
