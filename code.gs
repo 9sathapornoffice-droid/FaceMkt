@@ -143,6 +143,49 @@ function getKnownFaces() {
 }
 
 // --- ส่วนบันทึกเวลา (Attendance) ---
+const SAME_ACTION_COOLDOWN_MIN  = 5;  // ห้ามสแกนประเภทเดิมซ้ำ (เข้า→เข้า / ออก→ออก) ภายในกี่นาที
+const CROSS_ACTION_COOLDOWN_MIN = 30; // ห้ามสแกนเข้า-ออกใกล้กัน (เข้า→ออก / ออก→เข้า) ภายในกี่นาที
+
+function findLatestLogToday_(sheet, cleanName, dateStr, now, tz) {
+  if (!sheet) return null;
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) return null;
+
+  const checkCount = Math.min(lastRow - 1, 100);
+  const startRow = lastRow - checkCount + 1;
+  const recentRows = sheet.getRange(startRow, 1, checkCount, 3).getValues();
+
+  for (let i = recentRows.length - 1; i >= 0; i--) {
+    const rowName = String(recentRows[i][0]).trim().toLowerCase();
+    if (rowName !== cleanName) continue;
+
+    const rawDate = recentRows[i][2];
+    const rowDateStr = (rawDate instanceof Date)
+      ? Utilities.formatDate(rawDate, tz, 'd/M/yyyy')
+      : String(rawDate).trim();
+
+    if (rowDateStr !== dateStr) break;
+
+    const rawTime = recentRows[i][1];
+    const rowTimeStr = (rawTime instanceof Date)
+      ? Utilities.formatDate(rawTime, tz, 'HH:mm:ss')
+      : String(rawTime).trim();
+
+    const parts = rowTimeStr.split(':');
+    if (parts.length >= 2) {
+      const hh = parseInt(parts[0], 10) || 0;
+      const mm = parseInt(parts[1], 10) || 0;
+      const ssSec = parseInt(parts[2], 10) || 0;
+      const prevDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, ssSec);
+      const diffMinutes = (now.getTime() - prevDate.getTime()) / 60000;
+      const timeText = String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0');
+      return { diffMinutes, timeText };
+    }
+    break;
+  }
+  return null;
+}
+
 function logAttendance(name, lat, lng, type) {
   if (!name) {
     return { success: false, error: 'Missing required fields' };
@@ -150,6 +193,9 @@ function logAttendance(name, lat, lng, type) {
 
   const isOut = type === 'out';
   const sheetName = isOut ? 'Attendance_Out' : 'Attendance';
+  const otherSheetName = isOut ? 'Attendance' : 'Attendance_Out';
+  const currentLabel = isOut ? 'ออกงาน' : 'เข้างาน';
+  const otherLabel = isOut ? 'เข้างาน' : 'ออกงาน';
   const successMessage = isOut ? 'บันทึกเวลาออกงานสำเร็จ' : 'บันทึกเวลาเข้างานสำเร็จ';
 
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -164,50 +210,26 @@ function logAttendance(name, lat, lng, type) {
   const mapLink = (lat && lng) ? `https://www.google.com/maps?q=${lat},${lng}` : '';
   const dateStr = Utilities.formatDate(now, tz, 'd/M/yyyy');
   const timeStr = Utilities.formatDate(now, tz, 'HH:mm:ss');
+  const cleanName = String(name).trim().toLowerCase();
 
-  // ป้องกันการสแกนซ้ำติดกันภายใน 5 นาที (พนักงานคนเดิม + วันเดิม + ชีตเดิม)
-  const lastRow = sheet.getLastRow();
-  if (lastRow > 1) {
-    const checkCount = Math.min(lastRow - 1, 50);
-    const startRow = lastRow - checkCount + 1;
-    const recentRows = sheet.getRange(startRow, 1, checkCount, 3).getValues();
-    const cleanName = String(name).trim().toLowerCase();
+  // 1. ป้องกันการสแกนประเภทเดิมซ้ำ (เข้า→เข้า หรือ ออก→ออก)
+  const latestSame = findLatestLogToday_(sheet, cleanName, dateStr, now, tz);
+  if (latestSame && latestSame.diffMinutes >= 0 && latestSame.diffMinutes < SAME_ACTION_COOLDOWN_MIN) {
+    return {
+      success: false,
+      error: `คุณได้สแกน${currentLabel}ไปแล้วเมื่อ ${latestSame.timeText} น. (กรุณารอ ${SAME_ACTION_COOLDOWN_MIN} นาทีหากต้องการสแกนใหม่)`
+    };
+  }
 
-    for (let i = recentRows.length - 1; i >= 0; i--) {
-      const rowName = String(recentRows[i][0]).trim().toLowerCase();
-      if (rowName !== cleanName) continue;
-
-      const rawDate = recentRows[i][2];
-      const rowDateStr = (rawDate instanceof Date)
-        ? Utilities.formatDate(rawDate, tz, 'd/M/yyyy')
-        : String(rawDate).trim();
-
-      if (rowDateStr !== dateStr) break;
-
-      const rawTime = recentRows[i][1];
-      const rowTimeStr = (rawTime instanceof Date)
-        ? Utilities.formatDate(rawTime, tz, 'HH:mm:ss')
-        : String(rawTime).trim();
-
-      const parts = rowTimeStr.split(':');
-      if (parts.length >= 2) {
-        const hh = parseInt(parts[0], 10) || 0;
-        const mm = parseInt(parts[1], 10) || 0;
-        const ssSec = parseInt(parts[2], 10) || 0;
-        const prevDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, ssSec);
-        const diffMinutes = (now.getTime() - prevDate.getTime()) / 60000;
-        if (diffMinutes >= 0 && diffMinutes < 5) {
-          const actionLabel = isOut ? 'ออกงาน' : 'เข้างาน';
-          const hhPad = String(hh).padStart(2, '0');
-          const mmPad = String(mm).padStart(2, '0');
-          return {
-            success: false,
-            error: `คุณได้สแกน${actionLabel}ไปแล้วเมื่อ ${hhPad}:${mmPad} น. (กรุณารอ 5 นาทีหากต้องการสแกนใหม่)`
-          };
-        }
-      }
-      break;
-    }
+  // 2. ป้องกันการสแกนเข้าและออกในเวลาที่ใกล้กัน (เข้า→ออก หรือ ออก→เข้า)
+  const otherSheet = ss.getSheetByName(otherSheetName);
+  const latestOther = findLatestLogToday_(otherSheet, cleanName, dateStr, now, tz);
+  if (latestOther && latestOther.diffMinutes >= 0 && latestOther.diffMinutes < CROSS_ACTION_COOLDOWN_MIN) {
+    const remainMin = Math.ceil(CROSS_ACTION_COOLDOWN_MIN - latestOther.diffMinutes);
+    return {
+      success: false,
+      error: `คุณเพิ่งสแกน${otherLabel}ไปเมื่อ ${latestOther.timeText} น. ไม่สามารถสแกน${currentLabel}ในเวลาใกล้กันได้ (ต้องห่างอย่างน้อย ${CROSS_ACTION_COOLDOWN_MIN} นาที / รออีก ${remainMin} นาที)`
+    };
   }
 
   sheet.appendRow([
