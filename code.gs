@@ -68,7 +68,7 @@ function doPost(e) {
     } else if (action === 'logAttendance') {
       result = logAttendance(data.name, data.lat, data.lng, data.type);
     } else if (action === 'saveConfig') {
-      result = saveConfig(data.lat, data.lng, data.radius);
+      result = saveConfig(data.lat, data.lng, data.radius, data.password);
     } else {
       result = { success: false, error: 'Unknown action: ' + action };
     }
@@ -92,6 +92,9 @@ function registerUser(name, faceDescriptor) {
   name = String(name).trim();
   if (!name) {
     return { success: false, error: 'ชื่อพนักงานต้องไม่เป็นค่าว่าง' };
+  }
+  if (/^[=+\-@]/.test(name)) {
+    return { success: false, error: 'ชื่อพนักงานห้ามขึ้นต้นด้วยอักขระพิเศษ (=, +, -, @)' };
   }
 
   if (!Array.isArray(faceDescriptor) || faceDescriptor.length !== 128) {
@@ -272,12 +275,18 @@ function logAttendance(name, lat, lng, type) {
 }
 
 // --- ส่วนจัดการ Config (GPS) ---
-function saveConfig(lat, lng, radius) {
+const ADMIN_PASSWORD = 'TSHMKT2535';
+
+function saveConfig(lat, lng, radius, password) {
+  if (password !== ADMIN_PASSWORD) {
+    return { success: false, error: 'ไม่มีสิทธิ์แก้ไขการตั้งค่า (รหัสผ่านผู้ดูแลระบบไม่ถูกต้อง)' };
+  }
+
   const parsedLat = parseFloat(lat);
   const parsedLng = parseFloat(lng);
   const parsedRadius = parseFloat(radius);
 
-  if (isNaN(parsedLat) || isNaN(parsedLng) || isNaN(parsedRadius)) {
+  if (isNaN(parsedLat) || isNaN(parsedLng) || isNaN(parsedRadius) || parsedRadius < 0) {
     return { success: false, error: 'Invalid coordinate or radius format' };
   }
 

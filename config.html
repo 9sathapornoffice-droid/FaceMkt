@@ -552,7 +552,13 @@
       const res = await fetch(apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'saveConfig', lat, lng, radius }),
+        body: JSON.stringify({
+          action: 'saveConfig',
+          lat,
+          lng,
+          radius,
+          password: sessionStorage.getItem('adminPwd') || ''
+        }),
         signal: controller.signal
       });
       const data = await res.json();

@@ -1015,6 +1015,7 @@
       if (entered === CORRECT_PASSWORD) {
         pwdError.style.display = 'none';
         sessionStorage.setItem('isAdminAuth', 'true');
+        sessionStorage.setItem('adminPwd', entered);
         closePasswordModal();
         window.location.href = 'config.html';
       } else {
