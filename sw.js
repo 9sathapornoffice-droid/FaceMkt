@@ -1,4 +1,4 @@
-const CACHE_NAME = 'isuzu-facescan-v8';
+const CACHE_NAME = 'isuzu-facescan-v9';
 const STATIC_ASSETS = [
   'index.html',
   'scan.html',
@@ -48,8 +48,8 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Cache-First for Face-API library (cdn.jsdelivr.net) & AI models (github.io)
-  if (url.origin.includes('github.io') || url.origin.includes('cdn.jsdelivr.net')) {
+  // Cache-First for local AI models (/models/), Face-API library (cdn.jsdelivr.net) & fallback CDN models (github.io)
+  if (url.pathname.includes('/models/') || url.origin.includes('github.io') || url.origin.includes('cdn.jsdelivr.net')) {
     event.respondWith(
       caches.match(event.request).then(cachedResponse => {
         if (cachedResponse) {

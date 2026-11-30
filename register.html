@@ -621,6 +621,15 @@
   let sessionDescriptors = [];
   let uploadedCount = 0;
 
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   // ตรวจสอบ In-App Browser (LINE, Facebook)
   function isInAppBrowser() {
     const ua = navigator.userAgent || navigator.vendor || window.opera || '';
@@ -901,19 +910,26 @@
       if (saveCounter < 3 && !isSaving) updateSaveButton(getButtonLabel(saveCounter), true);
     }
   });
+  async function loadModelsFrom(url) {
+    await Promise.all([
+      faceapi.nets.tinyFaceDetector.loadFromUri(url),
+      faceapi.nets.faceLandmark68Net.loadFromUri(url),
+      faceapi.nets.faceRecognitionNet.loadFromUri(url)
+    ]);
+  }
+
   async function initModels() {
     try {
       statusDiv.innerHTML = '<span class="spinner"></span> กำลังโหลด AI Model...';
-      const MODEL_URL = 'https://justadudewhohacks.github.io/face-api.js/models';
-      await Promise.all([
-        faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
-        faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
-        faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
-      ]);
+      try {
+        await loadModelsFrom('./models');
+      } catch (localErr) {
+        await loadModelsFrom('https://justadudewhohacks.github.io/face-api.js/models');
+      }
       isModelLoaded = true;
       checkReadiness();
     } catch (e) {
-      statusDiv.innerHTML = '<span style="color:#f87171">❌ โหลด AI Model ล้มเหลว: ' + e.message + '</span>';
+      statusDiv.innerHTML = '<span style="color:#f87171">❌ โหลด AI Model ล้มเหลว: ' + escapeHtml(e.message) + '</span>';
     }
   }
 
@@ -942,15 +958,30 @@
       checkReadiness();
     } catch (e) {
       isUsersLoaded = false;
-      statusDiv.innerHTML = '<span style="color:#f87171">❌ โหลดฐานข้อมูลใบหน้าไม่สำเร็จ: ' + e.message + '</span><br><button onclick="loadExistingUsers()" style="margin-top:8px;padding:6px 14px;background:rgba(255,255,255,0.15);border:1px solid rgba(255,255,255,0.3);border-radius:12px;color:#fff;cursor:pointer;">🔄 ลองโหลดอีกครั้ง</button>';
+      statusDiv.innerHTML = '<span style="color:#f87171">❌ โหลดฐานข้อมูลใบหน้าไม่สำเร็จ: ' + escapeHtml(e.message) + '</span><br><button onclick="loadExistingUsers()" style="margin-top:8px;padding:6px 14px;background:rgba(255,255,255,0.15);border:1px solid rgba(255,255,255,0.3);border-radius:12px;color:#fff;cursor:pointer;">🔄 ลองโหลดอีกครั้ง</button>';
     }
   }
 
-  window.addEventListener('load', () => {
+  async function verifyRegisterAccess() {
+    if (!API_URL) return true;
+    try {
+      const cfg = await fetchWithTimeout(API_URL + '?action=getConfig', {}, 10000).then(r => r.json());
+      if (cfg && cfg.requireAdminForRegister && sessionStorage.getItem('isAdminAuth') !== 'true') {
+        alert('🔒 หน้าลงทะเบียนพนักงานถูกตั้งค่าให้ใช้รหัสผู้ดูแลระบบ กรุณายืนยันสิทธิ์จากหน้าหลัก');
+        window.location.replace('index.html');
+        return false;
+      }
+    } catch (e) {}
+    return true;
+  }
+
+  window.addEventListener('load', async () => {
     if (!API_URL) {
       statusDiv.innerHTML = '<span style="color:#f87171">❌ ยังไม่ได้ตั้งค่า API URL — <a href="index.html" style="color:#fbbf24">กลับหน้าหลักเพื่อตั้งค่าระบบ</a></span>';
     }
     updateStepperAndHud();
+    const allowed = await verifyRegisterAccess();
+    if (!allowed) return;
     // เริ่มเปิดกล้องและโหลดโมเดลควบคู่กันเพื่อความรวดเร็วและรองรับมือถือ
     startCamera();
     initModels();
@@ -967,6 +998,7 @@
     msgDiv.innerHTML = '<span class="msg-progress">⏳ กำลังส่งข้อมูลใบหน้าครบ 3 มุมเข้าระบบ กรุณารอสักครู่...</span>';
 
     try {
+      const adminPassword = sessionStorage.getItem('adminPwd') || '';
       let batchDone = false;
       if (uploadedCount === 0) {
         updateSaveButton('⏳ กำลังบันทึกครบ 3 มุมลงระบบ...', true);
@@ -974,7 +1006,7 @@
         const batchRes = await fetchWithTimeout(API_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action: 'registerUserBatch', name, faceDescriptors: batchPayload })
+          body: JSON.stringify({ action: 'registerUserBatch', name, faceDescriptors: batchPayload, password: adminPassword })
         }, 25000);
         const batchData = await batchRes.json();
         if (batchData && batchData.success) {
@@ -993,7 +1025,7 @@
           const res = await fetchWithTimeout(API_URL, {
             method: 'POST',
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ action: 'registerUser', name, faceDescriptor: descriptorArray })
+            body: JSON.stringify({ action: 'registerUser', name, faceDescriptor: descriptorArray, password: adminPassword })
           }, 20000);
           const data = await res.json();
           if (!data || !data.success) {
@@ -1016,7 +1048,7 @@
       isSaving = false;
       updateStepperAndHud();
       statusDiv.innerHTML = '<span style="color:#f87171">⚠️ ส่งข้อมูลไม่สำเร็จ กรุณากดลองใหม่อีกครั้ง</span>';
-      msgDiv.innerHTML = '<span class="msg-error">❌ บันทึกล้มเหลว: ' + e.message + ' (กดปุ่มด้านบนเพื่อส่งซ้ำ)</span>';
+      msgDiv.innerHTML = '<span class="msg-error">❌ บันทึกล้มเหลว: ' + escapeHtml(e.message) + ' (กดปุ่มด้านบนเพื่อส่งซ้ำ)</span>';
       updateSaveButton('🔄 ลองส่งข้อมูลทั้ง 3 มุมอีกครั้ง', false);
     }
   }
@@ -1059,7 +1091,7 @@
         .withFaceLandmarks()
         .withFaceDescriptor();
     } catch (detErr) {
-      msgDiv.innerHTML = '<span class="msg-error">❌ ตรวจจับใบหน้าขัดข้อง: ' + detErr.message + '</span>';
+      msgDiv.innerHTML = '<span class="msg-error">❌ ตรวจจับใบหน้าขัดข้อง: ' + escapeHtml(detErr.message) + '</span>';
       updateSaveButton(getButtonLabel(saveCounter), false);
       return;
     }

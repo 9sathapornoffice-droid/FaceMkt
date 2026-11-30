@@ -64,13 +64,19 @@ function doPost(e) {
     const action = data.action;
 
     if (action === 'registerUser') {
-      result = registerUser(data.name, data.faceDescriptor);
+      result = registerUser(data.name, data.faceDescriptor, data.password);
     } else if (action === 'registerUserBatch') {
-      result = registerUserBatch(data.name, data.faceDescriptors);
+      result = registerUserBatch(data.name, data.faceDescriptors, data.password);
     } else if (action === 'logAttendance') {
       result = logAttendance(data.name, data.lat, data.lng, data.type);
     } else if (action === 'saveConfig') {
-      result = saveConfig(data.lat, data.lng, data.radius, data.password);
+      result = saveConfig(data.lat, data.lng, data.radius, data.password, data.requireAdminForRegister);
+    } else if (action === 'verifyAdmin') {
+      result = verifyAdmin(data.password);
+    } else if (action === 'listUsers') {
+      result = listUsers(data.password);
+    } else if (action === 'deleteUser') {
+      result = deleteUser(data.name, data.password);
     } else {
       result = { success: false, error: 'Unknown action: ' + action };
     }
@@ -86,13 +92,31 @@ function doPost(e) {
 }
 
 // --- ส่วนจัดการใบหน้า (Users) ---
+const KNOWN_FACES_CACHE_KEY = 'KNOWN_FACES_V1';
+const KNOWN_FACES_CACHE_TTL = 300; // 5 นาที
+
+function clearKnownFacesCache_() {
+  try {
+    CacheService.getScriptCache().remove(KNOWN_FACES_CACHE_KEY);
+  } catch (e) {}
+}
+
 function isValidDescriptor_(desc) {
   return Array.isArray(desc) &&
     desc.length === 128 &&
     desc.every(v => typeof v === 'number' && isFinite(v));
 }
 
-function registerUserBatch(name, faceDescriptors) {
+function compactDescriptor_(desc) {
+  return desc.map(v => Math.round(v * 100000) / 100000);
+}
+
+function registerUserBatch(name, faceDescriptors, password) {
+  const cfg = getConfig();
+  if (cfg.requireAdminForRegister && password !== getAdminPassword_()) {
+    return { success: false, error: 'ต้องยืนยันสิทธิ์ผู้ดูแลระบบก่อนลงทะเบียนพนักงาน' };
+  }
+
   if (!name || !Array.isArray(faceDescriptors)) {
     return { success: false, error: 'Missing required fields' };
   }
@@ -128,12 +152,18 @@ function registerUserBatch(name, faceDescriptors) {
   }
 
   const now = new Date();
-  const rows = faceDescriptors.map(desc => [name, JSON.stringify(desc), now]);
+  const rows = faceDescriptors.map(desc => [name, JSON.stringify(compactDescriptor_(desc)), now]);
   sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, 3).setValues(rows);
+  clearKnownFacesCache_();
   return { success: true, message: 'บันทึกข้อมูลใบหน้าครบทั้ง 3 มุมเรียบร้อย' };
 }
 
-function registerUser(name, faceDescriptor) {
+function registerUser(name, faceDescriptor, password) {
+  const cfg = getConfig();
+  if (cfg.requireAdminForRegister && password !== getAdminPassword_()) {
+    return { success: false, error: 'ต้องยืนยันสิทธิ์ผู้ดูแลระบบก่อนลงทะเบียนพนักงาน' };
+  }
+
   if (!name || !faceDescriptor) {
     return { success: false, error: 'Missing required fields' };
   }
@@ -169,11 +199,19 @@ function registerUser(name, faceDescriptor) {
     return { success: false, error: 'ชื่อพนักงานนี้ได้ลงทะเบียนครบ 3 มุมแล้ว' };
   }
 
-  sheet.appendRow([name, JSON.stringify(faceDescriptor), new Date()]);
+  sheet.appendRow([name, JSON.stringify(compactDescriptor_(faceDescriptor)), new Date()]);
+  clearKnownFacesCache_();
   return { success: true, message: 'บันทึกข้อมูลหน้าเรียบร้อย' };
 }
 
 function getKnownFaces() {
+  try {
+    const cached = CacheService.getScriptCache().get(KNOWN_FACES_CACHE_KEY);
+    if (cached) {
+      return JSON.parse(cached);
+    }
+  } catch (e) {}
+
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName('Users');
   if (!sheet) return [];
@@ -189,19 +227,104 @@ function getKnownFaces() {
       try {
         const parsed = JSON.parse(jsonStr);
         if (isValidDescriptor_(parsed)) {
-          users.push({ label: name, descriptor: parsed });
+          users.push({ label: name, descriptor: compactDescriptor_(parsed) });
         }
       } catch (e) {}
     }
   }
+
+  try {
+    const serialized = JSON.stringify(users);
+    if (serialized.length < 95000) {
+      CacheService.getScriptCache().put(KNOWN_FACES_CACHE_KEY, serialized, KNOWN_FACES_CACHE_TTL);
+    }
+  } catch (e) {}
+
   return users;
+}
+
+function listUsers(password) {
+  if (password !== getAdminPassword_()) {
+    return { success: false, error: 'ไม่มีสิทธิ์เข้าถึงข้อมูลพนักงาน' };
+  }
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName('Users');
+  if (!sheet) return { success: true, users: [] };
+
+  const data = sheet.getDataRange().getValues();
+  const tz = Session.getScriptTimeZone();
+  const map = {};
+  for (let i = 1; i < data.length; i++) {
+    const name = String(data[i][0] || '').trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (!map[key]) {
+      const rawCreated = data[i][2];
+      const createdAt = (rawCreated instanceof Date)
+        ? Utilities.formatDate(rawCreated, tz, 'd/M/yyyy HH:mm')
+        : String(rawCreated || '');
+      map[key] = { name, count: 0, createdAt };
+    }
+    map[key].count++;
+  }
+
+  const users = Object.keys(map)
+    .map(k => map[k])
+    .sort((a, b) => a.name.localeCompare(b.name, 'th'));
+
+  return { success: true, users };
+}
+
+function deleteUser(name, password) {
+  if (password !== getAdminPassword_()) {
+    return { success: false, error: 'ไม่มีสิทธิ์ลบข้อมูลพนักงาน' };
+  }
+  const cleanTarget = String(name || '').trim().toLowerCase();
+  if (!cleanTarget) {
+    return { success: false, error: 'กรุณาระบุชื่อพนักงานที่ต้องการลบ' };
+  }
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName('Users');
+  if (!sheet) {
+    return { success: false, error: 'ไม่พบชีต Users' };
+  }
+
+  const data = sheet.getDataRange().getValues();
+  let deletedCount = 0;
+  for (let i = data.length - 1; i >= 1; i--) {
+    if (String(data[i][0] || '').trim().toLowerCase() === cleanTarget) {
+      sheet.deleteRow(i + 1);
+      deletedCount++;
+    }
+  }
+
+  if (deletedCount === 0) {
+    return { success: false, error: 'ไม่พบรายชื่อพนักงานนี้ในระบบ' };
+  }
+
+  clearKnownFacesCache_();
+  return { success: true, deletedCount, message: 'ลบข้อมูลพนักงานเรียบร้อยแล้ว (' + deletedCount + ' มุม)' };
+}
+
+function isRegisteredUser_(ss, cleanName) {
+  const usersSheet = ss.getSheetByName('Users');
+  if (!usersSheet) return false;
+  const data = usersSheet.getDataRange().getValues();
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0] || '').trim().toLowerCase() === cleanName) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // --- ส่วนบันทึกเวลา (Attendance) ---
 const SAME_ACTION_COOLDOWN_MIN  = 5;  // ห้ามสแกนประเภทเดิมซ้ำ (เข้า→เข้า / ออก→ออก) ภายในกี่นาที
 const CROSS_ACTION_COOLDOWN_MIN = 30; // ห้ามสแกนเข้า-ออกใกล้กัน (เข้า→ออก / ออก→เข้า) ภายในกี่นาที
 
-function findLatestLogToday_(sheet, cleanName, dateStr, now, tz) {
+function findLatestLogRecent_(sheet, cleanName, dateStr, yesterdayStr, now, tz) {
   if (!sheet) return null;
   const lastRow = sheet.getLastRow();
   if (lastRow <= 1) return null;
@@ -209,6 +332,11 @@ function findLatestLogToday_(sheet, cleanName, dateStr, now, tz) {
   const checkCount = Math.min(lastRow - 1, 300);
   const startRow = lastRow - checkCount + 1;
   const recentRows = sheet.getRange(startRow, 1, checkCount, 3).getValues();
+
+  const nowParts = Utilities.formatDate(now, tz, 'HH:mm:ss').split(':');
+  const nowSec = (parseInt(nowParts[0], 10) || 0) * 3600 +
+                 (parseInt(nowParts[1], 10) || 0) * 60 +
+                 (parseInt(nowParts[2], 10) || 0);
 
   for (let i = recentRows.length - 1; i >= 0; i--) {
     const rowName = String(recentRows[i][0]).trim().toLowerCase();
@@ -219,7 +347,9 @@ function findLatestLogToday_(sheet, cleanName, dateStr, now, tz) {
       ? Utilities.formatDate(rawDate, tz, 'd/M/yyyy')
       : String(rawDate).trim();
 
-    if (rowDateStr !== dateStr) break;
+    const isToday = rowDateStr === dateStr;
+    const isYesterday = rowDateStr === yesterdayStr;
+    if (!isToday && !isYesterday) break;
 
     const rawTime = recentRows[i][1];
     const rowTimeStr = (rawTime instanceof Date)
@@ -231,12 +361,9 @@ function findLatestLogToday_(sheet, cleanName, dateStr, now, tz) {
       const hh = parseInt(parts[0], 10) || 0;
       const mm = parseInt(parts[1], 10) || 0;
       const ssSec = parseInt(parts[2], 10) || 0;
-      const nowParts = Utilities.formatDate(now, tz, 'HH:mm:ss').split(':');
-      const nowSec = (parseInt(nowParts[0], 10) || 0) * 3600 +
-                     (parseInt(nowParts[1], 10) || 0) * 60 +
-                     (parseInt(nowParts[2], 10) || 0);
       const prevSec = hh * 3600 + mm * 60 + ssSec;
-      const diffMinutes = (nowSec - prevSec) / 60;
+      const diffSec = isToday ? (nowSec - prevSec) : (nowSec + (86400 - prevSec));
+      const diffMinutes = diffSec / 60;
       const timeText = String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0');
       return { diffMinutes, timeText };
     }
@@ -287,6 +414,11 @@ function logAttendance(name, lat, lng, type) {
   const successMessage = isOut ? 'บันทึกเวลาออกงานสำเร็จ' : 'บันทึกเวลาเข้างานสำเร็จ';
 
   const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const cleanName = String(name).trim().toLowerCase();
+  if (!isRegisteredUser_(ss, cleanName)) {
+    return { success: false, error: 'ไม่พบรายชื่อพนักงานนี้ในระบบ กรุณาลงทะเบียนใบหน้าก่อน' };
+  }
+
   var sheet = ss.getSheetByName(sheetName);
   if (!sheet) {
     sheet = ss.insertSheet(sheetName);
@@ -294,14 +426,16 @@ function logAttendance(name, lat, lng, type) {
   }
 
   const now = new Date();
+  const yesterday = new Date(now.getTime() - 86400000);
   const tz = Session.getScriptTimeZone();
-  const mapLink = (lat && lng) ? `https://www.google.com/maps?q=${lat},${lng}` : '';
+  const hasCoords = lat !== null && lat !== undefined && lat !== '' && lng !== null && lng !== undefined && lng !== '';
+  const mapLink = hasCoords ? `https://www.google.com/maps?q=${lat},${lng}` : '';
   const dateStr = Utilities.formatDate(now, tz, 'd/M/yyyy');
+  const yesterdayStr = Utilities.formatDate(yesterday, tz, 'd/M/yyyy');
   const timeStr = Utilities.formatDate(now, tz, 'HH:mm:ss');
-  const cleanName = String(name).trim().toLowerCase();
 
-  // 1. ป้องกันการสแกนประเภทเดิมซ้ำ (เข้า→เข้า หรือ ออก→ออก)
-  const latestSame = findLatestLogToday_(sheet, cleanName, dateStr, now, tz);
+  // 1. ป้องกันการสแกนประเภทเดิมซ้ำ (เข้า→เข้า หรือ ออก→ออก) รองรับข้ามเที่ยงคืน
+  const latestSame = findLatestLogRecent_(sheet, cleanName, dateStr, yesterdayStr, now, tz);
   if (latestSame && latestSame.diffMinutes >= 0 && latestSame.diffMinutes < SAME_ACTION_COOLDOWN_MIN) {
     return {
       success: false,
@@ -309,9 +443,9 @@ function logAttendance(name, lat, lng, type) {
     };
   }
 
-  // 2. ป้องกันการสแกนเข้าและออกในเวลาที่ใกล้กัน (เข้า→ออก หรือ ออก→เข้า)
+  // 2. ป้องกันการสแกนเข้าและออกในเวลาที่ใกล้กัน (เข้า→ออก หรือ ออก→เข้า) รองรับข้ามเที่ยงคืน
   const otherSheet = ss.getSheetByName(otherSheetName);
-  const latestOther = findLatestLogToday_(otherSheet, cleanName, dateStr, now, tz);
+  const latestOther = findLatestLogRecent_(otherSheet, cleanName, dateStr, yesterdayStr, now, tz);
   if (latestOther && latestOther.diffMinutes >= 0 && latestOther.diffMinutes < CROSS_ACTION_COOLDOWN_MIN) {
     const remainMin = Math.ceil(CROSS_ACTION_COOLDOWN_MIN - latestOther.diffMinutes);
     return {
@@ -324,18 +458,33 @@ function logAttendance(name, lat, lng, type) {
     String(name).trim(),
     timeStr,
     "'" + dateStr,
-    lat || '-',
-    lng || '-',
+    hasCoords ? lat : '-',
+    hasCoords ? lng : '-',
     mapLink
   ]);
   return { success: true, message: successMessage };
 }
 
-// --- ส่วนจัดการ Config (GPS) ---
-const ADMIN_PASSWORD = 'TSHMKT2535';
+// --- ส่วนจัดการ Config (GPS) & Admin ---
+const DEFAULT_ADMIN_PASSWORD = 'TSHMKT2535';
 
-function saveConfig(lat, lng, radius, password) {
-  if (password !== ADMIN_PASSWORD) {
+function getAdminPassword_() {
+  try {
+    const prop = PropertiesService.getScriptProperties().getProperty('ADMIN_PASSWORD');
+    if (prop && prop.trim()) return prop.trim();
+  } catch (e) {}
+  return DEFAULT_ADMIN_PASSWORD;
+}
+
+function verifyAdmin(password) {
+  if (password === getAdminPassword_()) {
+    return { success: true };
+  }
+  return { success: false, error: 'รหัสผ่านผู้ดูแลระบบไม่ถูกต้อง' };
+}
+
+function saveConfig(lat, lng, radius, password, requireAdminForRegister) {
+  if (password !== getAdminPassword_()) {
     return { success: false, error: 'ไม่มีสิทธิ์แก้ไขการตั้งค่า (รหัสผ่านผู้ดูแลระบบไม่ถูกต้อง)' };
   }
 
@@ -356,12 +505,17 @@ function saveConfig(lat, lng, radius, password) {
     sheet.getRange('A2').setValue('Target Latitude');
     sheet.getRange('A3').setValue('Target Longitude');
     sheet.getRange('A4').setValue('Allowed Radius (KM)');
-    sheet.setColumnWidth(1, 150);
+    sheet.getRange('A5').setValue('Require Admin For Register');
+    sheet.setColumnWidth(1, 180);
   }
 
   sheet.getRange('B2').setValue(parsedLat);
   sheet.getRange('B3').setValue(parsedLng);
   sheet.getRange('B4').setValue(parsedRadius);
+  if (typeof requireAdminForRegister === 'boolean') {
+    sheet.getRange('A5').setValue('Require Admin For Register');
+    sheet.getRange('B5').setValue(requireAdminForRegister ? 'true' : 'false');
+  }
 
   return { success: true, message: 'บันทึกการตั้งค่าลง Google Sheets เรียบร้อย' };
 }
@@ -370,16 +524,20 @@ function getConfig() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName('Config');
 
-  let config = { lat: 0, lng: 0, radius: 0.02 };
+  let config = { lat: 0, lng: 0, radius: 0.02, requireAdminForRegister: false };
 
   if (sheet) {
     const latVal = sheet.getRange('B2').getValue();
     const lngVal = sheet.getRange('B3').getValue();
     const radiusVal = sheet.getRange('B4').getValue();
+    const regLockVal = sheet.getRange('B5').getValue();
 
     if (latVal !== '') config.lat = parseFloat(latVal);
     if (lngVal !== '') config.lng = parseFloat(lngVal);
     if (radiusVal !== '') config.radius = parseFloat(radiusVal);
+    if (regLockVal === true || String(regLockVal).trim().toLowerCase() === 'true') {
+      config.requireAdminForRegister = true;
+    }
   }
 
   return config;

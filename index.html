@@ -839,10 +839,10 @@
       </a>
 
       <!-- 3. ลงทะเบียนพนักงาน -->
-      <a href="register.html" class="btn-menu btn-register">
+      <a href="register.html" id="btnRegisterMenu" onclick="handleRegisterClick(event)" class="btn-menu btn-register">
         <div class="card-icon">👤</div>
         <div class="card-text">
-          <div class="card-title">ลงทะเบียนพนักงาน</div>
+          <div class="card-title">ลงทะเบียนพนักงาน <span id="registerLockBadge" style="display:none; font-size:0.75em; color:#94a3b8;">🔒</span></div>
           <div class="card-desc">สแกนบันทึกข้อมูลใบหน้าเข้าสู่ระบบ</div>
         </div>
         <span class="card-arrow">›</span>
@@ -960,29 +960,58 @@
 
       <div class="modal-actions">
         <button type="button" class="modal-btn btn-pwd-cancel" onclick="closePasswordModal()">ยกเลิก</button>
-        <button type="button" class="modal-btn btn-pwd-confirm" onclick="submitPassword()">ยืนยัน</button>
+        <button type="button" class="modal-btn btn-pwd-confirm" id="btnPwdConfirm" onclick="submitPassword()">ยืนยัน</button>
       </div>
     </div>
   </div>
 
   <script>
-    const hasConfig = localStorage.getItem('gasApiUrl') || (typeof GAS_API_URL !== 'undefined' && GAS_API_URL.trim() !== '');
-    if (!hasConfig) {
+    const API_URL = localStorage.getItem('gasApiUrl') || (typeof GAS_API_URL !== 'undefined' ? GAS_API_URL.trim() : '');
+    if (!API_URL) {
       document.getElementById('apiWarning').style.display = 'block';
     }
 
-    const CORRECT_PASSWORD = 'TSHMKT2535';
     const pwdModal = document.getElementById('pwdModal');
     const pwdInput = document.getElementById('adminPassword');
     const pwdError = document.getElementById('pwdError');
     const btnEye = document.getElementById('btnEye');
+    const btnPwdConfirm = document.getElementById('btnPwdConfirm');
+    let pendingAdminTarget = 'config.html';
+    let requireAdminForRegister = false;
+    let isVerifyingPwd = false;
 
-    function openPasswordModal() {
+    // โหลดสถานะล็อกหน้าลงทะเบียนจาก Config
+    if (API_URL) {
+      fetch(API_URL + '?action=getConfig')
+        .then(r => r.json())
+        .then(cfg => {
+          if (cfg && cfg.requireAdminForRegister) {
+            requireAdminForRegister = true;
+            const badge = document.getElementById('registerLockBadge');
+            if (badge) badge.style.display = 'inline';
+          }
+        })
+        .catch(() => {});
+    }
+
+    function handleRegisterClick(e) {
+      if (requireAdminForRegister && sessionStorage.getItem('isAdminAuth') !== 'true') {
+        e.preventDefault();
+        openPasswordModal('register.html');
+      }
+    }
+
+    function openPasswordModal(targetUrl = 'config.html') {
+      pendingAdminTarget = targetUrl;
       pwdInput.value = '';
       pwdInput.type = 'password';
       btnEye.textContent = '👁️';
       pwdError.style.display = 'none';
       pwdInput.classList.remove('error-shake');
+      if (btnPwdConfirm) {
+        btnPwdConfirm.disabled = false;
+        btnPwdConfirm.textContent = 'ยืนยัน';
+      }
       pwdModal.classList.add('active');
       setTimeout(() => pwdInput.focus(), 150);
     }
@@ -1010,21 +1039,70 @@
       }
     }
 
-    function submitPassword() {
-      const entered = pwdInput.value;
-      if (entered === CORRECT_PASSWORD) {
-        pwdError.style.display = 'none';
+    function showPwdError(text) {
+      pwdError.textContent = text;
+      pwdError.style.display = 'block';
+      pwdInput.value = '';
+      pwdInput.classList.remove('error-shake');
+      void pwdInput.offsetWidth;
+      pwdInput.classList.add('error-shake');
+      pwdInput.focus();
+    }
+
+    async function submitPassword() {
+      if (isVerifyingPwd) return;
+      const entered = pwdInput.value.trim();
+      if (!entered) {
+        showPwdError('กรุณากรอกรหัสผ่านผู้ดูแลระบบ');
+        return;
+      }
+
+      if (!API_URL) {
+        // กรณียังไม่ตั้งค่า API URL ครั้งแรก ให้เข้าหน้าตั้งค่าได้เพื่อกรอก URL
         sessionStorage.setItem('isAdminAuth', 'true');
         sessionStorage.setItem('adminPwd', entered);
         closePasswordModal();
-        window.location.href = 'config.html';
-      } else {
-        pwdError.style.display = 'block';
-        pwdInput.value = '';
-        pwdInput.classList.remove('error-shake');
-        void pwdInput.offsetWidth; // trigger reflow for animation
-        pwdInput.classList.add('error-shake');
-        pwdInput.focus();
+        window.location.href = pendingAdminTarget;
+        return;
+      }
+
+      isVerifyingPwd = true;
+      pwdError.style.display = 'none';
+      if (btnPwdConfirm) {
+        btnPwdConfirm.disabled = true;
+        btnPwdConfirm.textContent = 'กำลังตรวจสอบ...';
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
+      try {
+        const res = await fetch(API_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'verifyAdmin', password: entered }),
+          signal: controller.signal
+        });
+        const data = await res.json();
+        if (data && data.success) {
+          sessionStorage.setItem('isAdminAuth', 'true');
+          sessionStorage.setItem('adminPwd', entered);
+          closePasswordModal();
+          window.location.href = pendingAdminTarget;
+        } else if (data && data.error && String(data.error).includes('Unknown action')) {
+          showPwdError('กรุณา Deploy code.gs เวอร์ชันใหม่เพื่อเปิดใช้การตรวจสอบรหัสฝั่งเซิร์ฟเวอร์');
+        } else {
+          showPwdError((data && data.error) || 'รหัสผ่านไม่ถูกต้อง กรุณาลองอีกครั้ง');
+        }
+      } catch (e) {
+        const msg = e.name === 'AbortError' ? 'การเชื่อมต่อใช้เวลานานเกินไป กรุณาลองใหม่' : 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่';
+        showPwdError(msg);
+      } finally {
+        clearTimeout(timer);
+        isVerifyingPwd = false;
+        if (btnPwdConfirm) {
+          btnPwdConfirm.disabled = false;
+          btnPwdConfirm.textContent = 'ยืนยัน';
+        }
       }
     }
 

@@ -389,11 +389,14 @@
 
   const MATCH_THRESHOLD = 0.43;
   const AMBIGUOUS_MARGIN = 0.035;
+  const GPS_MAX_AGE_MS = 120000; // รีเช็ก GPS อัตโนมัติหากเก่าเกิน 2 นาที
+  const LIVENESS_TIMEOUT_MS = 10000;
 
   let groupedFaces           = [];
   let ignoredNames           = [];
   let lastMatchedName        = null;
   let consecutiveMatchCount  = 0;
+  let livenessState          = null;
   let ignoreResetTimer       = null;
   let isScanning             = false;
   let isInitializing         = false;
@@ -403,6 +406,47 @@
   let currentMatch           = null;
   let currentLat             = null;
   let currentLng             = null;
+  let lastGpsTimestamp       = 0;
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function ptDist(a, b) {
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
+
+  function computeEyeAspectRatio(eye) {
+    const v1 = ptDist(eye[1], eye[5]);
+    const v2 = ptDist(eye[2], eye[4]);
+    const h  = ptDist(eye[0], eye[3]);
+    return h > 0 ? (v1 + v2) / (2 * h) : 0.3;
+  }
+
+  function extractLivenessMetrics(landmarks) {
+    const leftEye = landmarks.getLeftEye();
+    const rightEye = landmarks.getRightEye();
+    const nose = landmarks.getNose();
+    const ear = (computeEyeAspectRatio(leftEye) + computeEyeAspectRatio(rightEye)) / 2;
+
+    const leftCenter = { x: (leftEye[0].x + leftEye[3].x) / 2, y: (leftEye[0].y + leftEye[3].y) / 2 };
+    const rightCenter = { x: (rightEye[0].x + rightEye[3].x) / 2, y: (rightEye[0].y + rightEye[3].y) / 2 };
+    const eyeMidX = (leftCenter.x + rightCenter.x) / 2;
+    const eyeMidY = (leftCenter.y + rightCenter.y) / 2;
+    const eyeDist = Math.max(1, ptDist(leftCenter, rightCenter));
+    const noseTip = nose[3] || nose[0];
+
+    return {
+      ear,
+      noseRelX: (noseTip.x - eyeMidX) / eyeDist,
+      noseRelY: (noseTip.y - eyeMidY) / eyeDist
+    };
+  }
 
   // ตรวจสอบ In-App Browser (LINE, Facebook)
   function isInAppBrowser() {
@@ -427,7 +471,7 @@
 
   // ===== Init =====
   if (!API_URL) {
-    showError('ยังไม่ได้ตั้งค่า API URL — <a href="index.html" style="color:#fbbf24">กลับหน้าหลักเพื่อตั้งค่าระบบ</a>');
+    showError('ยังไม่ได้ตั้งค่า API URL — กลับหน้าหลักเพื่อตั้งค่าระบบ', true);
   } else {
     window.addEventListener('load', init);
   }
@@ -499,6 +543,7 @@
     const pos = await getPositionWithFallback();
     currentLat = pos.coords.latitude;
     currentLng = pos.coords.longitude;
+    lastGpsTimestamp = Date.now();
     const accMeters = Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : null;
     const accLabel = accMeters !== null ? ` (±${accMeters}ม.)` : '';
 
@@ -531,17 +576,26 @@
     }
   }
 
-  // ===== Load AI =====
+  // ===== Load AI (Local-First พร้อม Fallback CDN) =====
+  async function loadModelsFrom(url) {
+    await Promise.all([
+      faceapi.nets.tinyFaceDetector.loadFromUri(url),
+      faceapi.nets.faceLandmark68Net.loadFromUri(url),
+      faceapi.nets.faceRecognitionNet.loadFromUri(url)
+    ]);
+  }
+
   async function initFaceSystem() {
-    const MODEL_URL = 'https://justadudewhohacks.github.io/face-api.js/models';
+    const LOCAL_MODEL_URL = './models';
+    const CDN_MODEL_URL = 'https://justadudewhohacks.github.io/face-api.js/models';
     try {
-      await Promise.all([
-        faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
-        faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
-        faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
-      ]);
-    } catch (e) {
-      throw new Error('โหลด AI Model ล้มเหลว: ' + e.message);
+      await loadModelsFrom(LOCAL_MODEL_URL);
+    } catch (localErr) {
+      try {
+        await loadModelsFrom(CDN_MODEL_URL);
+      } catch (e) {
+        throw new Error('โหลด AI Model ล้มเหลว: ' + e.message);
+      }
     }
   }
 
@@ -694,6 +748,7 @@
         if (best.isAmbiguous) {
           lastMatchedName = null;
           consecutiveMatchCount = 0;
+          livenessState = null;
           overlayStatus.innerText = 'กำลังโฟกัสใบหน้าให้ชัดเจนขึ้น...';
           overlayStatus.style.background = 'rgba(234, 179, 8, 0.85)';
         } else if (best.score < MATCH_THRESHOLD) {
@@ -702,16 +757,50 @@
           } else {
             lastMatchedName = best.name;
             consecutiveMatchCount = 1;
+            livenessState = null;
           }
 
           if (consecutiveMatchCount >= 2) {
-            stopScanLoop();
-            lastMatchedName = null;
-            consecutiveMatchCount = 0;
-            const scanLine = document.getElementById('scanLine');
-            if (scanLine) scanLine.classList.remove('active');
-            showModal(best);
-            return;
+            const metrics = extractLivenessMetrics(detection.landmarks);
+            if (!livenessState || livenessState.name !== best.name) {
+              livenessState = {
+                name: best.name,
+                baseEar: metrics.ear,
+                baseNoseX: metrics.noseRelX,
+                baseNoseY: metrics.noseRelY,
+                startedAt: Date.now()
+              };
+              overlayStatus.innerText = '😉 กะพริบตา หรือขยับหน้าเล็กน้อยเพื่อยืนยันตัวจริง';
+              overlayStatus.style.background = 'rgba(2, 132, 199, 0.9)';
+            } else {
+              const blinked = (metrics.ear < livenessState.baseEar * 0.82) || (metrics.ear < 0.23);
+              const movedHead = Math.abs(metrics.noseRelX - livenessState.baseNoseX) > 0.08 ||
+                                Math.abs(metrics.noseRelY - livenessState.baseNoseY) > 0.08;
+
+              if (blinked || movedHead) {
+                stopScanLoop();
+                lastMatchedName = null;
+                consecutiveMatchCount = 0;
+                livenessState = null;
+                const scanLine = document.getElementById('scanLine');
+                if (scanLine) scanLine.classList.remove('active');
+                showModal(best);
+                return;
+              } else if (Date.now() - livenessState.startedAt > LIVENESS_TIMEOUT_MS) {
+                livenessState = null;
+                lastMatchedName = null;
+                consecutiveMatchCount = 0;
+                overlayStatus.innerText = 'กรุณากะพริบตาหรือขยับหน้าเล็กน้อยแล้วลองใหม่';
+                overlayStatus.style.background = 'rgba(234, 179, 8, 0.85)';
+              } else {
+                // อัปเดตค่า baseEar ให้รองรับกรณีเริ่มสแกนตอนตาหรี่
+                if (metrics.ear > livenessState.baseEar) {
+                  livenessState.baseEar = metrics.ear;
+                }
+                overlayStatus.innerText = '😉 กะพริบตา หรือขยับหน้าเล็กน้อยเพื่อยืนยันตัวจริง';
+                overlayStatus.style.background = 'rgba(2, 132, 199, 0.9)';
+              }
+            }
           } else {
             overlayStatus.innerText = 'กำลังยืนยันตัวตน...';
             overlayStatus.style.background = 'rgba(16, 185, 129, 0.85)';
@@ -719,6 +808,7 @@
         } else {
           lastMatchedName = null;
           consecutiveMatchCount = 0;
+          livenessState = null;
           overlayStatus.innerText = 'ไม่รู้จัก (' + best.score.toFixed(2) + ')';
           overlayStatus.style.background = 'rgba(230, 0, 18, 0.7)';
         }
@@ -726,6 +816,7 @@
         // รีเซ็ตสถานะเมื่อไม่พบใบหน้า
         lastMatchedName = null;
         consecutiveMatchCount = 0;
+        livenessState = null;
         overlayStatus.innerText = 'มองกล้องเพื่อสแกน';
         overlayStatus.style.background = 'rgba(11, 12, 16, 0.85)';
       }
@@ -823,6 +914,16 @@
     btn.innerText  = 'กำลังบันทึก...';
 
     try {
+      // รีเช็ก GPS อัตโนมัติหากพิกัดเดิมเก่าเกิน 2 นาที (ป้องกันเปิดหน้าทิ้งไว้แล้วเดินออกนอกพื้นที่)
+      if (!lastGpsTimestamp || (Date.now() - lastGpsTimestamp > GPS_MAX_AGE_MS)) {
+        btn.innerText = '📍 กำลังตรวจสอบพิกัดล่าสุด...';
+        const freshGps = await checkGPS();
+        if (!freshGps.inRange) {
+          throw new Error('คุณอยู่นอกพื้นที่ที่กำหนด ไม่อนุญาตให้บันทึกเวลา');
+        }
+        btn.innerText = 'กำลังบันทึก...';
+      }
+
       const res = await fetchWithTimeout(API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -908,8 +1009,12 @@
     init();
   }
 
-  function showError(msg) {
-    mainStatus.innerHTML = '<div style="display:flex;flex-direction:column;align-items:center;gap:6px;"><span style="color:#f87171">❌ ' + msg + '</span><button type="button" class="btn-retry" onclick="retryInit()">🔄 ลองใหม่อีกครั้ง</button></div>';
+  function showError(msg, showHomeLink = false) {
+    const safeMsg = escapeHtml(msg);
+    const linkHtml = showHomeLink
+      ? '<a href="index.html" style="color:#fbbf24;font-size:0.9em;text-decoration:underline;">กลับหน้าหลักเพื่อตั้งค่าระบบ</a>'
+      : '<button type="button" class="btn-retry" onclick="retryInit()">🔄 ลองใหม่อีกครั้ง</button>';
+    mainStatus.innerHTML = '<div style="display:flex;flex-direction:column;align-items:center;gap:6px;"><span style="color:#f87171">❌ ' + safeMsg + '</span>' + linkHtml + '</div>';
   }
 
   function haversineKm(lat1, lon1, lat2, lon2) {
