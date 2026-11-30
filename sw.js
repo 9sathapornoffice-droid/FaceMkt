@@ -1,4 +1,4 @@
-const CACHE_NAME = 'isuzu-facescan-v4';
+const CACHE_NAME = 'isuzu-facescan-v5';
 const STATIC_ASSETS = [
   'index.html',
   'scan.html',
@@ -78,8 +78,8 @@ self.addEventListener('fetch', event => {
         return response;
       })
       .catch(() => {
-        // Fallback to cache when offline
-        return caches.match(event.request);
+        // Fallback to cache when offline (ignoreSearch รองรับ scan.html?mode=in / ?mode=out)
+        return caches.match(event.request, { ignoreSearch: true });
       })
   );
 });

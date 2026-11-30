@@ -131,11 +131,14 @@ function getKnownFaces() {
 
   let users = [];
   for (let i = 1; i < data.length; i++) {
-    const name = data[i][0];
+    const name = String(data[i][0] || '').trim();
     const jsonStr = data[i][1];
     if (name && jsonStr) {
       try {
-        users.push({ label: name, descriptor: JSON.parse(jsonStr) });
+        const parsed = JSON.parse(jsonStr);
+        if (Array.isArray(parsed) && parsed.length === 128) {
+          users.push({ label: name, descriptor: parsed });
+        }
       } catch (e) {}
     }
   }
@@ -151,7 +154,7 @@ function findLatestLogToday_(sheet, cleanName, dateStr, now, tz) {
   const lastRow = sheet.getLastRow();
   if (lastRow <= 1) return null;
 
-  const checkCount = Math.min(lastRow - 1, 100);
+  const checkCount = Math.min(lastRow - 1, 300);
   const startRow = lastRow - checkCount + 1;
   const recentRows = sheet.getRange(startRow, 1, checkCount, 3).getValues();
 

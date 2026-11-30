@@ -807,7 +807,7 @@
       </div>
       <img src="img/biturbo-logo.png" alt="ISUZU BiTurbo" class="biturbo-badge" onerror="this.style.display='none'">
       <div class="tsh-tag">ISUZU TSH • อีซูซุตั้งเซียฮวด</div>
-      <h1>ระบบบันทึกเวลาเข้างาน</h1>
+      <h1>ระบบบันทึกเวลาเข้า-ออกงาน</h1>
       <p class="subtitle"></p>
     </div>
 
@@ -1051,7 +1051,7 @@
     if (isStandalone) {
       const btn = document.getElementById('btnInstallApp');
       if (btn) {
-        btn.innerHTML = '<span class="install-icon">✅</span><div class="install-text"><div class="install-title">เปิดผ่านแอปบนหน้าจอมือถือ</div><div class="install-desc">พร้อมใช้งานแบบเต็มจอเรียบร้อยแล้ว</div></div>';
+        btn.style.display = 'none';
       }
     }
 

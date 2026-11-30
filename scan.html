@@ -354,7 +354,8 @@
     <div id="modalTime" class="time-badge">00:00</div>
     <div id="modalScore" class="score-text"></div>
     <button class="btn btn-confirm" id="btnConfirm" onclick="confirmAttendance()">✅ ยืนยันเข้างาน</button>
-    <button class="btn btn-cancel" onclick="cancelAttendance()">ไม่ใช่ฉัน</button>
+    <button class="btn btn-cancel" onclick="cancelAttendance()">ไม่ใช่ฉัน (สแกนใหม่)</button>
+    <a href="index.html" style="display:inline-block;margin-top:10px;font-size:13px;color:#64748b;text-decoration:none;">← กลับเมนูหลัก</a>
   </div>
 </div>
 
@@ -406,6 +407,21 @@
     return /Line|FBAN|FBAV|Instagram|Twitter/i.test(ua);
   }
 
+  async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } catch (err) {
+      if (err.name === 'AbortError') {
+        throw new Error('การเชื่อมต่อใช้เวลานานเกินไป กรุณาลองใหม่อีกครั้ง');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   // ===== Init =====
   if (!API_URL) {
     showError('ยังไม่ได้ตั้งค่า API URL — <a href="index.html" style="color:#fbbf24">กลับหน้าหลักเพื่อตั้งค่าระบบ</a>');
@@ -454,7 +470,7 @@
           currentLng = pos.coords.longitude;
 
           try {
-            const config = await fetch(API_URL + '?action=getConfig').then(r => r.json());
+            const config = await fetchWithTimeout(API_URL + '?action=getConfig').then(r => r.json());
 
             if (!config.lat || !config.lng || config.radius == 0) {
               gpsStatus.innerHTML = '<span style="color:#34d399">📍 GPS: ไม่จำกัดพื้นที่</span>';
@@ -509,7 +525,7 @@
   // ===== Load DB =====
   async function loadFaceDatabase() {
     try {
-      const data = await fetch(API_URL + '?action=getKnownFaces').then(r => r.json());
+      const data = await fetchWithTimeout(API_URL + '?action=getKnownFaces').then(r => r.json());
       if (!data || data.length === 0) {
         throw new Error('ไม่พบข้อมูลพนักงาน กรุณาลงทะเบียนก่อน');
       }
@@ -517,7 +533,7 @@
       const faceMap = new Map();
       data.forEach(u => {
         const name = (u.label || '').trim();
-        if (!name || !u.descriptor) return;
+        if (!name || !Array.isArray(u.descriptor) || u.descriptor.length !== 128) return;
         if (!faceMap.has(name)) {
           faceMap.set(name, []);
         }
@@ -759,6 +775,12 @@
     const pct = ((1 - match.score) * 100).toFixed(1);
     document.getElementById('modalScore').innerText = 'ความเหมือน: ' + pct + '%';
 
+    const btnConfirmEl = document.getElementById('btnConfirm');
+    if (btnConfirmEl) {
+      btnConfirmEl.disabled = false;
+      btnConfirmEl.innerText = isOutMode ? '✅ ยืนยันออกงาน' : '✅ ยืนยันเข้างาน';
+    }
+
     confirmModal.style.display = 'flex';
     mainStatus.innerText = 'กรุณายืนยัน...';
   }
@@ -769,11 +791,11 @@
     btn.innerText  = 'กำลังบันทึก...';
 
     try {
-      const res = await fetch(API_URL, {
+      const res = await fetchWithTimeout(API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({ action: 'logAttendance', name: currentMatch, lat: currentLat, lng: currentLng, type: scanMode })
-      });
+      }, 20000);
       const data = await res.json();
       if (!data || !data.success) {
         throw new Error((data && data.error) || 'ไม่สามารถบันทึกเวลาได้');
@@ -804,6 +826,17 @@
 
   window.addEventListener('beforeunload', stopCamera);
   window.addEventListener('pagehide', stopCamera);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && video && video.srcObject) {
+      stopCamera();
+      confirmModal.style.display = 'none';
+      mainStatus.innerText = '✅ ระบบพร้อมใช้งาน';
+      mainStatus.style.color = '#34d399';
+      overlayStatus.innerText = 'กล้องถูกพักชั่วคราว';
+      overlayStatus.style.background = 'rgba(11, 12, 16, 0.85)';
+      btnStart.style.display = 'inline-block';
+    }
+  });
 
   function cancelAttendance() {
     confirmModal.style.display = 'none';

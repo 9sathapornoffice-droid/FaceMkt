@@ -457,6 +457,21 @@
     return /Line|FBAN|FBAV|Instagram|Twitter/i.test(ua);
   }
 
+  async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } catch (err) {
+      if (err.name === 'AbortError') {
+        throw new Error('การเชื่อมต่อใช้เวลานานเกินไป กรุณาลองใหม่อีกครั้ง');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   function getButtonLabel(counter) {
     if (counter === 0) return '📸 บันทึกใบหน้า (ครั้งที่ 1: หน้าตรง) [0/3]';
     if (counter === 1) return '📸 บันทึกมุมที่ 2 (หันซ้ายเล็กน้อย) [1/3]';
@@ -604,13 +619,15 @@
       return;
     }
     try {
-      const res = await fetch(API_URL + '?action=getKnownFaces');
+      const res = await fetchWithTimeout(API_URL + '?action=getKnownFaces');
       const data = await res.json();
       if (Array.isArray(data)) {
-        existingUsers = data.map(u => ({
-          name: (u.label || '').trim(),
-          descriptor: new Float32Array(u.descriptor)
-        }));
+        existingUsers = data
+          .filter(u => u && u.label && Array.isArray(u.descriptor) && u.descriptor.length === 128)
+          .map(u => ({
+            name: String(u.label).trim(),
+            descriptor: new Float32Array(u.descriptor)
+          }));
       }
     } catch (e) {
       console.warn('โหลดข้อมูลใบหน้าเดิมไม่สำเร็จ:', e);
@@ -702,11 +719,11 @@
     const descriptorArray = Array.from(detection.descriptor);
 
     try {
-      const res = await fetch(API_URL, {
+      const res = await fetchWithTimeout(API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({ action: 'registerUser', name, faceDescriptor: descriptorArray })
-      });
+      }, 20000);
       const data = await res.json();
       if (!data || !data.success) {
         throw new Error((data && data.error) || 'บันทึกไม่สำเร็จ');
