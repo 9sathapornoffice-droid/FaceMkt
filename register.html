@@ -596,6 +596,13 @@
 
   window.addEventListener('beforeunload', stopCamera);
   window.addEventListener('pagehide', stopCamera);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && video && video.srcObject) {
+      stopCamera();
+      statusDiv.innerHTML = '<span style="color:#fbbf24">⏸️ พักกล้องชั่วคราว</span><br><button onclick="startCamera()" style="margin-top:8px;padding:6px 14px;background:rgba(255,255,255,0.15);border:1px solid rgba(255,255,255,0.3);border-radius:12px;color:#fff;cursor:pointer;">📷 เปิดกล้องต่อ</button>';
+      if (saveCounter < 3) updateSaveButton(getButtonLabel(saveCounter), true);
+    }
+  });
 
   async function initModels() {
     try {
@@ -629,11 +636,11 @@
             descriptor: new Float32Array(u.descriptor)
           }));
       }
-    } catch (e) {
-      console.warn('โหลดข้อมูลใบหน้าเดิมไม่สำเร็จ:', e);
-    } finally {
       isUsersLoaded = true;
       checkReadiness();
+    } catch (e) {
+      isUsersLoaded = false;
+      statusDiv.innerHTML = '<span style="color:#f87171">❌ โหลดฐานข้อมูลใบหน้าไม่สำเร็จ: ' + e.message + '</span><br><button onclick="loadExistingUsers()" style="margin-top:8px;padding:6px 14px;background:rgba(255,255,255,0.15);border:1px solid rgba(255,255,255,0.3);border-radius:12px;color:#fff;cursor:pointer;">🔄 ลองโหลดอีกครั้ง</button>';
     }
   }
 
@@ -704,8 +711,15 @@
       return;
     }
 
-    // เช็คมุมซ้ำในตัวเองเทียบกับทุกมุมที่ถ่ายไปแล้ว (เฉพาะมุมที่ 2 และ 3)
+    // เช็คมุมซ้ำในตัวเองและเช็กว่าเป็นคนเดียวกับมุมแรก (เฉพาะมุมที่ 2 และ 3)
     if (saveCounter > 0 && sessionDescriptors.length > 0) {
+      const distFromFirst = faceapi.euclideanDistance(detection.descriptor, sessionDescriptors[0]);
+      if (distFromFirst > 0.55) {
+        alert('⚠️ ใบหน้าไม่ตรงกับมุมแรก! กรุณาให้พนักงานคนเดิมลงทะเบียนให้ครบทั้ง 3 มุม');
+        updateSaveButton(getButtonLabel(saveCounter), false);
+        return;
+      }
+
       const isTooSimilarToSelf = sessionDescriptors.some(
         prevDesc => faceapi.euclideanDistance(detection.descriptor, prevDesc) < 0.12
       );

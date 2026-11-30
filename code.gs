@@ -189,9 +189,34 @@ function findLatestLogToday_(sheet, cleanName, dateStr, now, tz) {
   return null;
 }
 
+function haversineKm_(lat1, lon1, lat2, lon2) {
+  const R = 6371;
+  const toRad = d => d * Math.PI / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+            Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
 function logAttendance(name, lat, lng, type) {
   if (!name) {
     return { success: false, error: 'Missing required fields' };
+  }
+
+  // ตรวจสอบพิกัด GPS ฝั่ง Server ป้องกันการเลี่ยงตรวจสอบจากหน้าเว็บ
+  const config = getConfig();
+  if (config.lat && config.lng && config.radius > 0) {
+    const pLat = parseFloat(lat);
+    const pLng = parseFloat(lng);
+    if (isNaN(pLat) || isNaN(pLng)) {
+      return { success: false, error: 'ไม่พบพิกัด GPS กรุณาเปิดตำแหน่งแล้วลองใหม่' };
+    }
+    const distKm = haversineKm_(pLat, pLng, config.lat, config.lng);
+    if (distKm > config.radius) {
+      return { success: false, error: 'อยู่นอกพื้นที่ที่กำหนด ไม่อนุญาตให้บันทึกเวลา' };
+    }
   }
 
   const isOut = type === 'out';
