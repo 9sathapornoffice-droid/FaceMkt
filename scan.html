@@ -358,7 +358,7 @@
     }
   }
 
-  const MATCH_THRESHOLD = 0.39;
+  const MATCH_THRESHOLD = 0.43;
   const AMBIGUOUS_MARGIN = 0.035;
 
   let groupedFaces           = [];
@@ -387,8 +387,27 @@
 
   async function init() {
     try {
-      mainStatus.innerText = '1/4 ตรวจสอบ GPS...';
-      await checkGPS();
+      mainStatus.innerText = '⏳ กำลังเตรียมระบบและตรวจสอบ GPS...';
+      mainStatus.style.color = '#94a3b8';
+
+      const [gpsResult] = await Promise.all([
+        checkGPS(),
+        initFaceSystem(),
+        loadFaceDatabase()
+      ]);
+
+      if (!gpsResult.inRange) {
+        gpsAlertBox.style.display = 'block';
+        mainStatus.innerText = '⛔ ไม่อนุญาตให้สแกน (อยู่นอกพื้นที่)';
+        mainStatus.style.color = '#f87171';
+        overlayStatus.innerText = 'Out of Range';
+        btnStart.style.display = 'none';
+        return;
+      }
+
+      mainStatus.innerText   = '✅ ระบบพร้อมใช้งาน';
+      mainStatus.style.color = '#34d399';
+      btnStart.style.display = 'inline-block';
     } catch (e) {
       showError(e.message);
     }
@@ -411,8 +430,7 @@
 
             if (!config.lat || !config.lng || config.radius == 0) {
               gpsStatus.innerHTML = '<span style="color:#34d399">📍 GPS: ไม่จำกัดพื้นที่</span>';
-              resolve();
-              initFaceSystem();
+              resolve({ inRange: true });
               return;
             }
 
@@ -424,13 +442,13 @@
 
             if (dist <= config.radius) {
               gpsStatus.innerHTML = `<span style="color:#34d399">📍 GPS: OK (ห่างจุดเช็คอิน ${distText})</span>`;
-              resolve();
-              initFaceSystem();
+              resolve({ inRange: true });
             } else {
               gpsStatus.innerHTML = `<span style="color:#f87171">📍 GPS: ห่างเกินไป (${distText} / กำหนด ${allowedText})</span>`;
               gpsAlertBox.style.display = 'block';
               mainStatus.innerText = '⛔ ไม่อนุญาตให้สแกน (อยู่นอกพื้นที่)';
               overlayStatus.innerText = 'Out of Range';
+              resolve({ inRange: false });
             }
           } catch (e) {
             reject(new Error('เชื่อมต่อ API ไม่ได้: ' + e.message));
@@ -448,26 +466,25 @@
 
   // ===== Load AI =====
   async function initFaceSystem() {
-    mainStatus.innerText = '2/4 โหลด AI Model...';
     const MODEL_URL = 'https://justadudewhohacks.github.io/face-api.js/models';
     try {
       await Promise.all([
-        faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
+        faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
         faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
         faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
       ]);
-      loadFaceDatabase();
     } catch (e) {
-      showError('โหลด AI Model ล้มเหลว: ' + e.message);
+      throw new Error('โหลด AI Model ล้มเหลว: ' + e.message);
     }
   }
 
   // ===== Load DB =====
   async function loadFaceDatabase() {
-    mainStatus.innerText = '3/4 โหลดฐานข้อมูลพนักงาน...';
     try {
       const data = await fetch(API_URL + '?action=getKnownFaces').then(r => r.json());
-      if (!data || data.length === 0) return showError('ไม่พบข้อมูลพนักงาน กรุณาลงทะเบียนก่อน');
+      if (!data || data.length === 0) {
+        throw new Error('ไม่พบข้อมูลพนักงาน กรุณาลงทะเบียนก่อน');
+      }
 
       const faceMap = new Map();
       data.forEach(u => {
@@ -484,13 +501,12 @@
         descriptors
       }));
 
-      if (groupedFaces.length === 0) return showError('ไม่พบข้อมูลพนักงาน กรุณาลงทะเบียนก่อน');
-
-      mainStatus.innerText    = '✅ ระบบพร้อมใช้งาน';
-      mainStatus.style.color  = '#34d399';
-      btnStart.style.display  = 'inline-block';
+      if (groupedFaces.length === 0) {
+        throw new Error('ไม่พบข้อมูลพนักงาน กรุณาลงทะเบียนก่อน');
+      }
     } catch (e) {
-      showError('โหลดฐานข้อมูลล้มเหลว: ' + e.message);
+      if (e.message === 'ไม่พบข้อมูลพนักงาน กรุณาลงทะเบียนก่อน') throw e;
+      throw new Error('โหลดฐานข้อมูลล้มเหลว: ' + e.message);
     }
   }
 
@@ -503,7 +519,7 @@
     }
 
     const constraintOptions = [
-      { video: { facingMode: { ideal: 'user' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+      { video: { facingMode: { ideal: 'user' }, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false },
       { video: { facingMode: 'user' }, audio: false },
       { video: { facingMode: { ideal: 'user' } }, audio: false },
       { video: true, audio: false }
@@ -587,13 +603,13 @@
     if (!isScanning) return;
 
     if (video.paused || video.ended || video.readyState < 2) {
-      scanTimeout = setTimeout(scanTick, 350);
+      scanTimeout = setTimeout(scanTick, 200);
       return;
     }
 
     try {
       const detection = await faceapi
-        .detectSingleFace(video)
+        .detectSingleFace(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 }))
         .withFaceLandmarks()
         .withFaceDescriptor();
 
@@ -645,7 +661,7 @@
     }
 
     if (isScanning) {
-      scanTimeout = setTimeout(scanTick, 350);
+      scanTimeout = setTimeout(scanTick, 200);
     }
   }
 
